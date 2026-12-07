@@ -331,6 +331,24 @@ export default function VerifyScreen() {
     }
   }
 
+  function focusCodeInput() {
+    const input = codeInputRef.current;
+
+    if (!input || loading || codeSuccess) return;
+
+    if (input.isFocused() && !Keyboard.isVisible()) {
+      input.blur();
+
+      setTimeout(() => {
+        codeInputRef.current?.focus();
+      }, 100);
+
+      return;
+    }
+
+    input.focus();
+  }
+
   function handleChangeCode(t: string) {
     const next = toEnDigits(t).replace(/\D/g, "").slice(0, 6);
 
@@ -572,7 +590,7 @@ export default function VerifyScreen() {
                 </View>
 
                 <Pressable
-                  onPress={() => codeInputRef.current?.focus()}
+                  onPress={focusCodeInput}
                   style={{
                     position: "relative",
                   }}

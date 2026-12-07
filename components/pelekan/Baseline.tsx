@@ -1,5 +1,6 @@
 import { useAuth } from "@/hooks/useAuth";
 import { getFriendlyErrorMessage } from "@/lib/errors/getFriendlyErrorMessage";
+import { useFocusEffect } from "@react-navigation/native";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -11,6 +12,7 @@ import {
 } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import AppBannerModal from "../ui/AppBannerModal";
+import BaselineInterpretation from "./BaselineInterpretation";
 
 type Props = {
   me: any;
@@ -102,6 +104,16 @@ export default function Baseline({
 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+
+  const [baselineAudioActive, setBaselineAudioActive] = useState(false);
+
+useFocusEffect(
+  useCallback(() => {
+    return () => {
+      setBaselineAudioActive(false);
+    };
+  }, []),
+);
 
   const [step, setStep] = useState<UiStep>(null);
   const [nav, setNav] = useState<Nav>({
@@ -660,41 +672,24 @@ export default function Baseline({
                 {percent}% از بیشترین میزان
               </Text>
 
-              {interpretationText ? (
-                <Text
-                  style={[
-                    styles.rtlText,
-                    {
-                      color: palette.sub,
-                      marginTop: 12,
-                      lineHeight: 20,
-                      textAlign: "right",
-                    },
-                  ]}
-                >
-                  {interpretationText}
-                </Text>
-              ) : (
-                <Text
-                  style={[
-                    styles.rtlText,
-                    {
-                      color: palette.sub2,
-                      marginTop: 12,
-                      fontSize: 12,
-                      textAlign: "right",
-                    },
-                  ]}
-                >
-                  تفسیر در حال آماده‌سازی است…
-                </Text>
-              )}
+              <BaselineInterpretation
+  level={completedResult.level}
+  interpretationText={interpretationText}
+  palette={palette}
+  isActive={baselineAudioActive}
+  onPlayRequest={() => setBaselineAudioActive(true)}
+  onPauseRequest={() => setBaselineAudioActive(false)}
+  onPlaybackFinish={() => setBaselineAudioActive(false)}
+/>
 
               <View style={{ height: 14 }} />
 
               <Pressable
                 disabled={busy}
-                onPress={markSeen}
+                onPress={() => {
+  setBaselineAudioActive(false);
+  void markSeen();
+}}
                 style={[
                   styles.btnPrimary,
                   {

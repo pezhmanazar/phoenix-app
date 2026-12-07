@@ -1,21 +1,28 @@
 // phoenix-app/app/(tabs)/ReviewResult.tsx
 import { useAuth } from "@/hooks/useAuth";
 import { getFriendlyErrorMessage } from "@/lib/errors/getFriendlyErrorMessage";
-import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "@react-navigation/native";
-import {
-  createAudioPlayer,
-  setAudioModeAsync,
-  type AudioPlayer,
-  type AudioStatus,
-} from "expo-audio";
 import { useRouter } from "expo-router";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Circle } from "react-native-svg";
+import BaselineInterpretation from "../../components/pelekan/BaselineInterpretation";
+import SharedInlineAudioPlayer from "../../components/pelekan/SharedInlineAudioPlayer";
 import { AUDIO_KEYS, mediaUrl } from "../../constants/media";
-
 
 /**
  * ✅ فقط API اصلی
@@ -151,7 +158,14 @@ function ScoreRing({
     <View style={{ alignItems: "center" }}>
       <View style={{ width: size, height: size }}>
         <Svg width={size} height={size}>
-          <Circle cx={size / 2} cy={size / 2} r={r} stroke={trackColor} strokeWidth={stroke} fill="none" />
+          <Circle
+            cx={size / 2}
+            cy={size / 2}
+            r={r}
+            stroke={trackColor}
+            strokeWidth={stroke}
+            fill="none"
+          />
           <Circle
             cx={size / 2}
             cy={size / 2}
@@ -167,316 +181,41 @@ function ScoreRing({
           />
         </Svg>
 
-        <View style={[StyleSheet.absoluteFillObject, { alignItems: "center", justifyContent: "center" }]}>
-          <Text style={{ color: textColor, fontWeight: "900", fontSize: 20 }}>{clamped}</Text>
-          <Text style={{ color: subColor, fontSize: 11, marginTop: 2, fontWeight: "900" }}>از {safeMax}</Text>
+        <View
+          style={[
+            StyleSheet.absoluteFillObject,
+            { alignItems: "center", justifyContent: "center" },
+          ]}
+        >
+          <Text style={{ color: textColor, fontWeight: "900", fontSize: 20 }}>
+            {clamped}
+          </Text>
+          <Text
+            style={{
+              color: subColor,
+              fontSize: 11,
+              marginTop: 2,
+              fontWeight: "900",
+            }}
+          >
+            از {safeMax}
+          </Text>
         </View>
       </View>
 
       {!!label && (
-        <Text style={{ marginTop: 10, color: subColor, fontSize: 12, fontWeight: "900", writingDirection: "rtl" as any }}>
+        <Text
+          style={{
+            marginTop: 10,
+            color: subColor,
+            fontSize: 12,
+            fontWeight: "900",
+            writingDirection: "rtl" as any,
+          }}
+        >
           {label}
         </Text>
       )}
-    </View>
-  );
-}
-
-/* --------------------------- Inline Audio Player --------------------------- */
-
-function formatMs(ms: number) {
-  const safe = Number.isFinite(ms) ? ms : 0;
-  const s = Math.max(0, Math.floor(safe / 1000));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${m}:${String(r).padStart(2, "0")}`;
-}
-
-function InlineAudioPlayer({
-  url,
-  palette,
-}: {
-  url: string;
-  palette: {
-    border2: string;
-    text: string;
-    sub2: string;
-    gold: string;
-    glass2: string;
-  };
-}) {
-  const playerRef = useRef<AudioPlayer | null>(null);
-  const statusSubscriptionRef = useRef<{ remove: () => void } | null>(null);
-
-  const opLockRef = useRef(false);
-  const mountedRef = useRef(true);
-
-  const [, setReady] = useState(false);
-  const [playing, setPlaying] = useState(false);
-  const [loadingAudio, setLoadingAudio] = useState(false);
-  const [loadStatus, setLoadStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
-  const [posMs, setPosMs] = useState(0);
-  const [durMs, setDurMs] = useState(0);
-
-  const progress = useMemo(() => {
-    const d = durMs > 0 ? durMs : 0;
-    const p = d > 0 ? posMs / d : 0;
-    return Math.max(0, Math.min(1, p));
-  }, [posMs, durMs]);
-
-  const lock = async <T,>(fn: () => Promise<T>) => {
-    if (opLockRef.current) return null as any;
-    opLockRef.current = true;
-    try {
-      return await fn();
-    } finally {
-      opLockRef.current = false;
-    }
-  };
-
-  const unload = useCallback(async () => {
-  const p = playerRef.current;
-  playerRef.current = null;
-
-  try {
-    statusSubscriptionRef.current?.remove?.();
-    statusSubscriptionRef.current = null;
-  } catch {}
-
-  try {
-    if (p) {
-      try {
-        p.pause();
-      } catch {}
-
-      try {
-        p.remove();
-      } catch {}
-    }
-  } finally {
-    if (!mountedRef.current) return;
-    setReady(false);
-    setPlaying(false);
-    setLoadingAudio(false);
-    setLoadStatus("idle");
-    setPosMs(0);
-    setDurMs(0);
-  }
-}, []);
-
-
-  const attachStatusListener = useCallback((player: AudioPlayer) => {
-  try {
-    statusSubscriptionRef.current?.remove?.();
-    statusSubscriptionRef.current = null;
-  } catch {}
-
-  statusSubscriptionRef.current = player.addListener("playbackStatusUpdate", (st: AudioStatus) => {
-    if (!st?.isLoaded) return;
-    if (!mountedRef.current) return;
-
-    setPlaying(!!st.playing);
-    setPosMs(Math.max(0, Math.floor((st.currentTime || 0) * 1000)));
-    setDurMs(Math.max(0, Math.floor((st.duration || 0) * 1000)));
-
-    if (st.isLoaded) {
-      setLoadStatus((prev) => (prev === "loading" ? "ready" : prev));
-    }
-
-    if (st.didJustFinish) {
-      setPlaying(false);
-      setLoadStatus("idle");
-    }
-  });
-}, []);
-
-
-  const ensureLoaded = useCallback(async () => {
-    if (playerRef.current) return;
-
-    setLoadingAudio(true);
-    setLoadStatus("loading");
-
-    await setAudioModeAsync({
-      playsInSilentMode: true,
-      shouldPlayInBackground: false,
-      interruptionMode: "duckOthers",
-      shouldRouteThroughEarpiece: false,
-    }).catch(() => {});
-
-    const player = createAudioPlayer({ uri: url }, { updateInterval: 250 });
-    player.loop = false;
-    player.volume = 1;
-
-    attachStatusListener(player);
-    playerRef.current = player;
-
-    if (!mountedRef.current) return;
-    setReady(true);
-    setDurMs(Math.max(0, Math.floor((player.duration || 0) * 1000)));
-    setPlaying(!!player.playing);
-    setLoadingAudio(false);
-    if (player.isLoaded) setLoadStatus("ready");
-  }, [url, attachStatusListener]);
-
-  const togglePlayPause = useCallback(() => {
-    return lock(async () => {
-      if (!playerRef.current) {
-        setLoadingAudio(true);
-        setLoadStatus("loading");
-        await ensureLoaded();
-      }
-
-      const p = playerRef.current;
-      if (!p) {
-        if (mountedRef.current) setLoadingAudio(false);
-        setLoadStatus("error");
-        return;
-      }
-
-      setLoadingAudio(true);
-
-      for (let i = 0; i < 25 && !p.isLoaded; i += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-
-      if (!p.isLoaded) {
-        if (mountedRef.current) setLoadingAudio(false);
-        setLoadStatus("error");
-        return;
-      }
-
-      if (p.playing) {
-        p.pause();
-        if (!mountedRef.current) return;
-        setPlaying(false);
-        setLoadingAudio(false);
-        setLoadStatus("idle");
-        return;
-      }
-
-      const currentMs = Math.max(0, Math.floor((p.currentTime || 0) * 1000));
-      const durationMs = Math.max(0, Math.floor((p.duration || 0) * 1000));
-
-      if (durationMs > 0 && currentMs >= durationMs - 250) {
-        await p.seekTo(0).catch(() => {});
-      }
-
-      p.play();
-
-      let started = !!p.playing;
-
-      for (let i = 0; i < 15 && !started; i += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        started = !!p.playing;
-      }
-
-      if (!mountedRef.current) return;
-      setPlaying(started);
-      setLoadingAudio(false);
-      setLoadStatus(started ? "idle" : "ready");
-    });
-  }, [ensureLoaded]);
-
-  const seekTo = useCallback(
-    (ratio: number) => {
-      return lock(async () => {
-        const p = playerRef.current;
-        if (!p || !p.isLoaded) return;
-
-        const d = Math.max(0, Math.floor((p.duration || durMs / 1000) * 1000));
-        if (d <= 0) return;
-
-        const target = Math.max(0, Math.min(d, Math.floor(d * ratio)));
-        await p.seekTo(target / 1000).catch(() => {});
-
-        if (mountedRef.current) setPosMs(target);
-      });
-    },
-    [durMs]
-  );
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      void unload();
-    };
-  }, [unload]);
-
-  return (
-    <View style={[styles.audioRow, { borderColor: palette.border2, backgroundColor: palette.glass2 }]}>
-      <View style={styles.audioInnerRow}>
-        <Pressable
-          style={({ pressed }) => [
-            styles.audioPlayBtn,
-            { opacity: pressed ? 0.85 : 1, borderColor: "rgba(255,255,255,.10)" },
-          ]}
-          onPress={togglePlayPause}
-          hitSlop={10}
-          disabled={loadingAudio && !playing}
-        >
-          {loadingAudio && !playing ? (
-            <ActivityIndicator size="small" color={palette.text} />
-          ) : (
-            <Ionicons name={playing ? "pause" : "play"} size={18} color={palette.text} />
-          )}
-        </Pressable>
-
-        <View style={styles.audioBarCol}>
-          <SeekBar progress={progress} palette={palette} onSeek={seekTo} />
-        </View>
-
-        <Text style={[styles.audioTimeInline, { color: palette.sub2 }]}>
-          {formatMs(posMs)} / {formatMs(durMs)}
-        </Text>
-      </View>
-      {loadStatus !== "idle" && (
-      <Text
-        style={[
-          styles.audioLoadStatus,
-          {
-            color: loadStatus === "error" ? "#FCA5A5" : palette.gold,
-          },
-        ]}
-      >
-        {loadStatus === "loading" && "در حال آماده‌سازی فایل... صبور باش"}
-        {loadStatus === "ready" && "فایل آماده شنیدنه؛ دوباره دکمه شروع رو بزن"}
-        {loadStatus === "error" && "خطا در دریافت فایل؛ اینترنت رو چک کن و دوباره بزن"}
-      </Text>
-    )}
-  </View>
-);
-}
-
-
-function SeekBar({
-  progress,
-  palette,
-  onSeek,
-}: {
-  progress: number;
-  palette: { border2: string; gold: string };
-  onSeek: (ratio: number) => void;
-}) {
-  const wRef = useRef(1);
-
-  return (
-    <View
-      onLayout={(e) => {
-        wRef.current = Math.max(1, e.nativeEvent.layout.width || 1);
-      }}
-    >
-      <Pressable
-        onPress={(e) => {
-          const x = Math.max(0, Math.min(wRef.current, e.nativeEvent.locationX || 0));
-          onSeek(x / wRef.current);
-        }}
-      >
-        <View style={[styles.audioBarWrap, { borderColor: palette.border2 }]}>
-          <View style={[styles.audioBarFill, { width: `${Math.round(progress * 100)}%`, backgroundColor: palette.gold }]} />
-        </View>
-      </Pressable>
     </View>
   );
 }
@@ -495,11 +234,18 @@ const AUDIO_MAP: Record<ReviewAudioKey, string> = {
 
 function computeReviewAudioKeyFromMeta(metaTest1: any): ReviewAudioKey {
   const redPercent = Number(metaTest1?.redPercent);
-  const satisfPercent = metaTest1?.satisfPercent == null ? null : Number(metaTest1?.satisfPercent);
-  const attachPercent = metaTest1?.attachPercent == null ? null : Number(metaTest1?.attachPercent);
-  const conflictPercent = metaTest1?.conflictPercent == null ? null : Number(metaTest1?.conflictPercent);
+  const satisfPercent =
+    metaTest1?.satisfPercent == null ? null : Number(metaTest1?.satisfPercent);
+  const attachPercent =
+    metaTest1?.attachPercent == null ? null : Number(metaTest1?.attachPercent);
+  const conflictPercent =
+    metaTest1?.conflictPercent == null
+      ? null
+      : Number(metaTest1?.conflictPercent);
 
-  const relationshipDanger = (Number.isFinite(redPercent) && redPercent >= 60) || (conflictPercent != null && conflictPercent >= 70);
+  const relationshipDanger =
+    (Number.isFinite(redPercent) && redPercent >= 60) ||
+    (conflictPercent != null && conflictPercent >= 70);
 
   const personalDanger =
     satisfPercent != null &&
@@ -528,22 +274,40 @@ function computeReviewAudioKeyFromMeta(metaTest1: any): ReviewAudioKey {
 }
 
 export default function ReviewResult() {
-const router = useRouter();
-const { token, loading: authLoading } = useAuth() as any;
-
+  const router = useRouter();
+  const { token, loading: authLoading } = useAuth() as any;
 
   const mountedRef = useRef(true);
 
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
+  const [activeAudioKey, setActiveAudioKey] = useState<
+    "baseline" | "review" | null
+  >(null);
+
+  const activateAudio = useCallback((key: "baseline" | "review") => {
+    setActiveAudioKey(key);
+  }, []);
+
+  const deactivateAudio = useCallback((key: "baseline" | "review") => {
+    setActiveAudioKey((prev) => (prev === key ? null : prev));
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        setActiveAudioKey(null);
+      };
+    }, []),
+  );
 
   const [baselineSession, setBaselineSession] = useState<any | null>(null);
   const [reviewSession, setReviewSession] = useState<any | null>(null);
 
   const [result, setResult] = useState<any | null>(null);
   const [reviewResultStatus, setReviewResultStatus] = useState<
-  "in_progress" | "completed_locked" | "unlocked" | null
->(null);
+    "in_progress" | "completed_locked" | "unlocked" | null
+  >(null);
 
   const palette = useMemo(
     () => ({
@@ -561,7 +325,7 @@ const { token, loading: authLoading } = useAuth() as any;
       lime: "#86efac",
       track: "rgba(231,238,247,.14)",
     }),
-    []
+    [],
   );
 
   useEffect(() => {
@@ -572,36 +336,35 @@ const { token, loading: authLoading } = useAuth() as any;
   }, []);
 
   const goPelekan = useCallback(() => {
-  router.replace({
-    pathname: "/(tabs)/Pelekan",
-    params: { enterTreatment: "1" },
-  } as any);
-}, [router]);
-
+    router.replace({
+      pathname: "/(tabs)/Pelekan",
+      params: { enterTreatment: "1" },
+    } as any);
+  }, [router]);
 
   const goPelekanReviewTests = useCallback(() => {
-  router.replace(`/(tabs)/Pelekan?focus=review_tests`);
-}, [router]);
+    router.replace(`/(tabs)/Pelekan?focus=review_tests`);
+  }, [router]);
 
   const goPelekanBaselineTests = useCallback(() => {
-  router.replace(`/(tabs)/Pelekan?focus=baseline_tests`);
-}, [router]);
+    router.replace(`/(tabs)/Pelekan?focus=baseline_tests`);
+  }, [router]);
 
   const fetchAll = useCallback(async () => {
-if (authLoading) {
-    return;
-}
+    setActiveAudioKey(null);
+    if (authLoading) {
+      return;
+    }
 
-if (!token) {
-  setBaselineSession(null);
-  setReviewSession(null);
-  setResult(null);
-  setReviewResultStatus(null);
-  setErr("TOKEN_MISSING");
-  setLoading(false);
-  return;
-}
-
+    if (!token) {
+      setBaselineSession(null);
+      setReviewSession(null);
+      setResult(null);
+      setReviewResultStatus(null);
+      setErr("TOKEN_MISSING");
+      setLoading(false);
+      return;
+    }
 
     if (mountedRef.current) {
       setLoading(true);
@@ -619,33 +382,36 @@ if (!token) {
       }
 
       const rStatus = String(r?.status || "");
-      const shouldFetchReviewResult = rStatus === "completed_locked" || rStatus === "unlocked";
+      const shouldFetchReviewResult =
+        rStatus === "completed_locked" || rStatus === "unlocked";
 
-  if (!shouldFetchReviewResult) {
-  if (mountedRef.current) {
-    setReviewResultStatus((rStatus as any) || null);
-    setResult(null);
-    setErr(null);
-  }
-  return;
-}
+      if (!shouldFetchReviewResult) {
+        if (mountedRef.current) {
+          setReviewResultStatus((rStatus as any) || null);
+          setResult(null);
+          setErr(null);
+        }
+        return;
+      }
 
-try {
-  const rrJson: ResultResponse = await fetchJsonAuthed(`${API_REVIEW}/result`, token);
+      try {
+        const rrJson: ResultResponse = await fetchJsonAuthed(
+          `${API_REVIEW}/result`,
+          token,
+        );
 
-  if (mountedRef.current) {
-    setReviewResultStatus(rrJson?.data?.status ?? null);
-    setResult(rrJson?.data?.result ?? null);
-    setErr(null);
-  }
-} catch (e: any) {
-  if (mountedRef.current) {
-    setReviewResultStatus((rStatus as any) || null);
-    setResult(null);
-    setErr(String(e?.message || "FAILED"));
-  }
-}
-
+        if (mountedRef.current) {
+          setReviewResultStatus(rrJson?.data?.status ?? null);
+          setResult(rrJson?.data?.result ?? null);
+          setErr(null);
+        }
+      } catch (e: any) {
+        if (mountedRef.current) {
+          setReviewResultStatus((rStatus as any) || null);
+          setResult(null);
+          setErr(String(e?.message || "FAILED"));
+        }
+      }
     } catch (e: any) {
       if (mountedRef.current) setErr(String(e?.message || "NETWORK_ERROR"));
     } finally {
@@ -654,44 +420,40 @@ try {
   }, [token, authLoading]);
 
   useEffect(() => {
-  if (authLoading) return;
-  fetchAll();
-}, [authLoading, fetchAll]);
+    if (authLoading) return;
+    fetchAll();
+  }, [authLoading, fetchAll]);
 
   useFocusEffect(
-  useCallback(() => {
-    if (authLoading) return;
-    if (!token) return;
+    useCallback(() => {
+      if (authLoading) return;
+      if (!token) return;
 
-    fetchAll();
-  }, [fetchAll, authLoading, token])
-);
-
+      fetchAll();
+    }, [fetchAll, authLoading, token]),
+  );
 
   const retryRef = useRef(0);
   const retryTimerRef = useRef<any>(null);
 
   const hasUsableResultForRetry = useMemo(() => {
-  const diagramsObjForRetry = result?.diagrams || null;
-  const test1ForRetry = Array.isArray(diagramsObjForRetry?.test1)
-    ? diagramsObjForRetry.test1
-    : [];
-  const test2ForRetry = Array.isArray(diagramsObjForRetry?.test2)
-    ? diagramsObjForRetry.test2
-    : [];
-  const summaryForRetry = result?.summary || null;
+    const diagramsObjForRetry = result?.diagrams || null;
+    const test1ForRetry = Array.isArray(diagramsObjForRetry?.test1)
+      ? diagramsObjForRetry.test1
+      : [];
+    const test2ForRetry = Array.isArray(diagramsObjForRetry?.test2)
+      ? diagramsObjForRetry.test2
+      : [];
+    const summaryForRetry = result?.summary || null;
 
-  return (
-    !!result &&
-    (
-      !!summaryForRetry ||
-      !!result?.message ||
-      test1ForRetry.length > 0 ||
-      test2ForRetry.length > 0
-    )
-  );
-}, [result]);
-
+    return (
+      !!result &&
+      (!!summaryForRetry ||
+        !!result?.message ||
+        test1ForRetry.length > 0 ||
+        test2ForRetry.length > 0)
+    );
+  }, [result]);
 
   useEffect(() => {
     if (retryTimerRef.current) {
@@ -707,9 +469,9 @@ try {
 
     const isDone = rStatus === "completed_locked" || rStatus === "unlocked";
     if (isDone && hasUsableResultForRetry) {
-  retryRef.current = 0;
-  return;
-}
+      retryRef.current = 0;
+      return;
+    }
 
     if (chosen !== "review") return;
     if (retryRef.current >= 6) return;
@@ -726,24 +488,23 @@ try {
       }
     };
   }, [
-  loading,
-  err,
-  authLoading,
-  token,
-  reviewSession?.status,
-  reviewSession?.chosenPath,
-  hasUsableResultForRetry,
-  fetchAll,
-]
-);
+    loading,
+    err,
+    authLoading,
+    token,
+    reviewSession?.status,
+    reviewSession?.chosenPath,
+    hasUsableResultForRetry,
+    fetchAll,
+  ]);
 
   const goReviewTestsForceReviewPath = useCallback(async () => {
-if (authLoading) return;
+    if (authLoading) return;
 
-if (!token) {
-  setErr("TOKEN_MISSING");
-  return;
-}
+    if (!token) {
+      setErr("TOKEN_MISSING");
+      return;
+    }
 
     if (mountedRef.current) {
       setLoading(true);
@@ -753,16 +514,20 @@ if (!token) {
     try {
       const chosen = String(reviewSession?.chosenPath || "");
       if (chosen === "skip_review") {
-        await postJsonAuthed(`${API_REVIEW}/choose`, { choice: "review" }, token);
+        await postJsonAuthed(
+          `${API_REVIEW}/choose`,
+          { choice: "review" },
+          token,
+        );
         try {
           await fetchAll();
         } catch {}
       }
 
       router.replace({
-  pathname: "/(tabs)/Pelekan",
-  params: { focus: "review_tests" },
-} as any);
+        pathname: "/(tabs)/Pelekan",
+        params: { focus: "review_tests" },
+      } as any);
     } catch (e: any) {
       if (mountedRef.current) setErr(String(e?.message || "NETWORK_ERROR"));
     } finally {
@@ -774,7 +539,8 @@ if (!token) {
   const baselineDone = baselineStatus === "completed";
   const baselineInProgress = !!baselineSession && !baselineDone;
 
-  const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
+  const clamp = (n: number, min: number, max: number) =>
+    Math.max(min, Math.min(max, n));
 
   const baselineScore = useMemo(() => {
     const n = baselineSession?.totalScore ?? null;
@@ -785,7 +551,11 @@ if (!token) {
 
   const baselinePercent = useMemo(() => {
     if (baselineScore == null) return null;
-    return clamp(Math.round((baselineScore / BASELINE_MAX_SCORE) * 100), 0, 100);
+    return clamp(
+      Math.round((baselineScore / BASELINE_MAX_SCORE) * 100),
+      0,
+      100,
+    );
   }, [baselineScore]);
 
   const baselineColor = useMemo(() => {
@@ -811,32 +581,35 @@ if (!token) {
   const hasReviewSession = !!reviewSession?.id;
   const chosenPath = reviewSession?.chosenPath ?? null;
   const reviewSessStatus = String(reviewSession?.status || "");
-  const effectiveReviewStatus = String(reviewResultStatus || reviewSessStatus || "");
+  const effectiveReviewStatus = String(
+    reviewResultStatus || reviewSessStatus || "",
+  );
   const reviewInProgress = effectiveReviewStatus === "in_progress";
 
   const isSkipPath = chosenPath === "skip_review";
   const isReviewPath = chosenPath === "review";
   const reviewDone =
-  isReviewPath &&
-  (effectiveReviewStatus === "completed_locked" ||
-   effectiveReviewStatus === "unlocked");
+    isReviewPath &&
+    (effectiveReviewStatus === "completed_locked" ||
+      effectiveReviewStatus === "unlocked");
   const locked = effectiveReviewStatus === "completed_locked";
   const didSkipTest2 = !!result?.meta?.didSkipTest2;
 
   const diagramsObj = result?.diagrams || null;
-  const test1Diagrams: DiagramItem[] = Array.isArray(diagramsObj?.test1) ? diagramsObj.test1 : [];
-  const test2Diagrams: DiagramItem[] = Array.isArray(diagramsObj?.test2) ? diagramsObj.test2 : [];
+  const test1Diagrams: DiagramItem[] = Array.isArray(diagramsObj?.test1)
+    ? diagramsObj.test1
+    : [];
+  const test2Diagrams: DiagramItem[] = Array.isArray(diagramsObj?.test2)
+    ? diagramsObj.test2
+    : [];
   const summary = result?.summary || null;
 
   const hasUsableResult =
-  !!result &&
-  (
-    !!summary ||
-    !!result?.message ||
-    test1Diagrams.length > 0 ||
-    test2Diagrams.length > 0
-  );
-
+    !!result &&
+    (!!summary ||
+      !!result?.message ||
+      test1Diagrams.length > 0 ||
+      test2Diagrams.length > 0);
 
   const returnOne =
     summary?.returnOne ??
@@ -859,7 +632,13 @@ if (!token) {
 
   const isHigherWorse = (key: string) => {
     const k = String(key || "");
-    return k === "t1_redflags" || k === "t1_conflict" || k === "t1_attachment" || k === "t2_ambiguity" || k === "t2_cost";
+    return (
+      k === "t1_redflags" ||
+      k === "t1_conflict" ||
+      k === "t1_attachment" ||
+      k === "t2_ambiguity" ||
+      k === "t2_cost"
+    );
   };
 
   const barColor = (key: string, percentRaw: any) => {
@@ -989,26 +768,70 @@ if (!token) {
     const explain = scaleExplain(item.key);
 
     return (
-      <View style={[styles.diagram, { borderColor: palette.border, backgroundColor: palette.glass2 }]}>
-        <View style={{ flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between" }}>
-          <Text style={[styles.rtl, { color: palette.text, fontWeight: "900", flex: 1 }]}>{String(item?.title || "—")}</Text>
+      <View
+        style={[
+          styles.diagram,
+          { borderColor: palette.border, backgroundColor: palette.glass2 },
+        ]}
+      >
+        <View
+          style={{
+            flexDirection: "row-reverse",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}
+        >
+          <Text
+            style={[
+              styles.rtl,
+              { color: palette.text, fontWeight: "900", flex: 1 },
+            ]}
+          >
+            {String(item?.title || "—")}
+          </Text>
 
           <View style={[styles.pill, { borderColor: palette.border2 }]}>
-            <Text style={[styles.rtl, { color: palette.sub, fontSize: 11, fontWeight: "900" }]}>{p}%</Text>
+            <Text
+              style={[
+                styles.rtl,
+                { color: palette.sub, fontSize: 11, fontWeight: "900" },
+              ]}
+            >
+              {p}%
+            </Text>
           </View>
         </View>
 
         <View style={[styles.barWrap, { borderColor: palette.border2 }]}>
-          <View style={[styles.barFill, { width: `${p}%`, backgroundColor: c }]} />
+          <View
+            style={[styles.barFill, { width: `${p}%`, backgroundColor: c }]}
+          />
         </View>
 
-        <Text style={[styles.rtl, { color: palette.sub2, marginTop: 8, fontSize: 12 }]}>
+        <Text
+          style={[
+            styles.rtl,
+            { color: palette.sub2, marginTop: 8, fontSize: 12 },
+          ]}
+        >
           {item?.label ? `${item.label} — ` : ""}
           {toneLabel(item.key, p)}
         </Text>
 
         {!!explain && (
-          <Text style={[styles.rtl, { color: palette.sub, marginTop: 8, fontSize: 12, lineHeight: 18 }]}>{explain}</Text>
+          <Text
+            style={[
+              styles.rtl,
+              {
+                color: palette.sub,
+                marginTop: 8,
+                fontSize: 12,
+                lineHeight: 18,
+              },
+            ]}
+          >
+            {explain}
+          </Text>
         )}
       </View>
     );
@@ -1021,10 +844,20 @@ if (!token) {
   }, [summary, result]);
 
   return (
-    <SafeAreaView style={[styles.root, { backgroundColor: palette.bg }]} edges={["top"]}>
-      <View style={[styles.header, { backgroundColor: palette.bg, borderBottomColor: palette.border }]}>
+    <SafeAreaView
+      style={[styles.root, { backgroundColor: palette.bg }]}
+      edges={["top"]}
+    >
+      <View
+        style={[
+          styles.header,
+          { backgroundColor: palette.bg, borderBottomColor: palette.border },
+        ]}
+      >
         <View style={[styles.headerAccent, { backgroundColor: statusColor }]} />
-        <Text style={[styles.headerTitle, { color: statusColor }]}>{headerTitle}</Text>
+        <Text style={[styles.headerTitle, { color: statusColor }]}>
+          {headerTitle}
+        </Text>
         {!!headerSub && (
           <Text
             style={[
@@ -1043,39 +876,63 @@ if (!token) {
       </View>
 
       <ScrollView
-  contentContainerStyle={[styles.content, { paddingBottom: 120 }]}
-  showsVerticalScrollIndicator={false}
->
-          <View style={[styles.card, { backgroundColor: palette.glass, borderColor: palette.border }]}>
+        contentContainerStyle={[styles.content, { paddingBottom: 120 }]}
+        showsVerticalScrollIndicator={false}
+      >
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: palette.glass, borderColor: palette.border },
+          ]}
+        >
           {(loading || authLoading) && (
             <View style={{ paddingVertical: 18, alignItems: "center" }}>
               <ActivityIndicator color={palette.gold} />
-              <Text style={{ color: palette.sub2, marginTop: 10, fontSize: 12 }}>
+              <Text
+                style={{ color: palette.sub2, marginTop: 10, fontSize: 12 }}
+              >
                 {authLoading ? "در حال آماده‌سازی نشست…" : "در حال دریافت…"}
               </Text>
             </View>
           )}
 
-{!!err && !loading && !authLoading && (
-  <Text style={[styles.rtl, { color: palette.red }]}>
-    {getFriendlyErrorMessage(err)}
-  </Text>
-)}
+          {!!err && !loading && !authLoading && (
+            <Text style={[styles.rtl, { color: palette.red }]}>
+              {getFriendlyErrorMessage(err)}
+            </Text>
+          )}
 
           {!loading && !authLoading && !err && (
             <>
               <View style={[styles.block, { borderColor: palette.border }]}>
-                <Text style={[styles.h2, { color: palette.text }]}>سنجش آسیب شکست عاطفی یا جدایی</Text>
+                <Text style={[styles.h2, { color: palette.text }]}>
+                  سنجش آسیب شکست عاطفی یا جدایی
+                </Text>
 
                 {!baselineSession ? (
                   <>
-                    <Text style={[styles.rtl, { color: palette.sub2, marginTop: 8, lineHeight: 20 }]}>هنوز این سنجش انجام نشده.</Text>
+                    <Text
+                      style={[
+                        styles.rtl,
+                        { color: palette.sub2, marginTop: 8, lineHeight: 20 },
+                      ]}
+                    >
+                      هنوز این سنجش انجام نشده.
+                    </Text>
                     <View style={{ height: 12 }} />
                     <Pressable
-                      style={[styles.btnPrimary, { borderColor: "rgba(212,175,55,.35)", backgroundColor: "rgba(212,175,55,.10)" }]}
+                      style={[
+                        styles.btnPrimary,
+                        {
+                          borderColor: "rgba(212,175,55,.35)",
+                          backgroundColor: "rgba(212,175,55,.10)",
+                        },
+                      ]}
                       onPress={goPelekanBaselineTests}
                     >
-                      <Text style={[styles.btnText, { color: palette.text }]}>شروع سنجش</Text>
+                      <Text style={[styles.btnText, { color: palette.text }]}>
+                        شروع سنجش
+                      </Text>
                     </Pressable>
                   </>
                 ) : baselineDone ? (
@@ -1088,23 +945,48 @@ if (!token) {
                         progressColor={baselineColor}
                         textColor={palette.text}
                         subColor={palette.sub2}
-                        label={baselinePercent != null ? `${baselinePercent}% آسیب` : "نمره کلی"}
+                        label={
+                          baselinePercent != null
+                            ? `${baselinePercent}% آسیب`
+                            : "نمره کلی"
+                        }
                       />
                     </View>
 
-                    <Text style={[styles.rtl, { color: palette.sub, marginTop: 14, fontSize: 12, lineHeight: 18 }]}>
-                      {baselineExplain}
-                    </Text>
+                    <BaselineInterpretation
+                      level={baselineSession?.scalesJson?.level ?? null}
+                      interpretationText={baselineExplain}
+                      palette={palette}
+                      isActive={activeAudioKey === "baseline"}
+                      onPlayRequest={() => activateAudio("baseline")}
+                      onPauseRequest={() => deactivateAudio("baseline")}
+                      onPlaybackFinish={() => deactivateAudio("baseline")}
+                    />
                   </>
                 ) : baselineInProgress ? (
                   <>
-                    <Text style={[styles.rtl, { color: palette.sub2, marginTop: 8, lineHeight: 20 }]}>سنجش شروع شده ولی کامل نشده.</Text>
+                    <Text
+                      style={[
+                        styles.rtl,
+                        { color: palette.sub2, marginTop: 8, lineHeight: 20 },
+                      ]}
+                    >
+                      سنجش شروع شده ولی کامل نشده.
+                    </Text>
                     <View style={{ height: 12 }} />
                     <Pressable
-                      style={[styles.btnPrimary, { borderColor: "rgba(212,175,55,.35)", backgroundColor: "rgba(212,175,55,.10)" }]}
+                      style={[
+                        styles.btnPrimary,
+                        {
+                          borderColor: "rgba(212,175,55,.35)",
+                          backgroundColor: "rgba(212,175,55,.10)",
+                        },
+                      ]}
                       onPress={goPelekanBaselineTests}
                     >
-                      <Text style={[styles.btnText, { color: palette.text }]}>ادامه سنجش</Text>
+                      <Text style={[styles.btnText, { color: palette.text }]}>
+                        ادامه سنجش
+                      </Text>
                     </Pressable>
                   </>
                 ) : null}
@@ -1113,85 +995,216 @@ if (!token) {
               <View style={{ height: 12 }} />
 
               <View style={[styles.block, { borderColor: palette.border }]}>
-                <Text style={[styles.h2, { color: palette.text }]}>بازسنجی + «آیا برمی‌گرده؟»</Text>
+                <Text style={[styles.h2, { color: palette.text }]}>
+                  بازسنجی + «آیا برمی‌گرده؟»
+                </Text>
 
                 {!hasReviewSession || !chosenPath ? (
                   <>
-                    <Text style={[styles.rtl, { color: palette.sub2, marginTop: 8, lineHeight: 20 }]}>هنوز آزمون‌های بازسنجی شروع نشده‌اند.</Text>
+                    <Text
+                      style={[
+                        styles.rtl,
+                        { color: palette.sub2, marginTop: 8, lineHeight: 20 },
+                      ]}
+                    >
+                      هنوز آزمون‌های بازسنجی شروع نشده‌اند.
+                    </Text>
                     <View style={{ height: 12 }} />
                     <Pressable
-                      style={[styles.btnPrimary, { borderColor: "rgba(233,138,21,.35)", backgroundColor: "rgba(233,138,21,.10)" }]}
+                      style={[
+                        styles.btnPrimary,
+                        {
+                          borderColor: "rgba(233,138,21,.35)",
+                          backgroundColor: "rgba(233,138,21,.10)",
+                        },
+                      ]}
                       onPress={goPelekanReviewTests}
                     >
-                      <Text style={[styles.btnText, { color: palette.text }]}>انجام بازسنجی</Text>
+                      <Text style={[styles.btnText, { color: palette.text }]}>
+                        انجام بازسنجی
+                      </Text>
                     </Pressable>
                   </>
                 ) : isSkipPath ? (
                   <>
-                    <Text style={[styles.rtl, { color: palette.sub2, marginTop: 8, lineHeight: 20 }]}>
-                      چون مسیر «فراموش کردن» رو انتخاب کردی، اینجا نتیجهٔ بازسنجی رو به‌صورت پیش‌فرض نشون نمی‌دیم.
-                      {"\n"}اگه دوست داری می‌تونی آزمون‌های بازسنجی رابطه و آیا برمی‌گرده؟ رو انجام بدی.
+                    <Text
+                      style={[
+                        styles.rtl,
+                        { color: palette.sub2, marginTop: 8, lineHeight: 20 },
+                      ]}
+                    >
+                      چون مسیر «فراموش کردن» رو انتخاب کردی، اینجا نتیجهٔ
+                      بازسنجی رو به‌صورت پیش‌فرض نشون نمی‌دیم.
+                      {"\n"}اگه دوست داری می‌تونی آزمون‌های بازسنجی رابطه و آیا
+                      برمی‌گرده؟ رو انجام بدی.
                     </Text>
                     <View style={{ height: 12 }} />
                     <Pressable
-                      style={[styles.btnPrimary, { borderColor: "rgba(233,138,21,.35)", backgroundColor: "rgba(233,138,21,.10)" }]}
+                      style={[
+                        styles.btnPrimary,
+                        {
+                          borderColor: "rgba(233,138,21,.35)",
+                          backgroundColor: "rgba(233,138,21,.10)",
+                        },
+                      ]}
                       onPress={goReviewTestsForceReviewPath}
                     >
-                      <Text style={[styles.btnText, { color: palette.text }]}>انجام آزمون‌ها</Text>
+                      <Text style={[styles.btnText, { color: palette.text }]}>
+                        انجام آزمون‌ها
+                      </Text>
                     </Pressable>
                   </>
                 ) : reviewInProgress ? (
                   <>
-                    <Text style={[styles.rtl, { color: palette.sub2, marginTop: 8, lineHeight: 20 }]}>
+                    <Text
+                      style={[
+                        styles.rtl,
+                        { color: palette.sub2, marginTop: 8, lineHeight: 20 },
+                      ]}
+                    >
                       آزمون‌ها کامل نشدن. برای ادامه، وارد پلکان شو.
                     </Text>
                     <View style={{ height: 12 }} />
                     <Pressable
-                      style={[styles.btnPrimary, { borderColor: "rgba(233,138,21,.35)", backgroundColor: "rgba(233,138,21,.10)" }]}
+                      style={[
+                        styles.btnPrimary,
+                        {
+                          borderColor: "rgba(233,138,21,.35)",
+                          backgroundColor: "rgba(233,138,21,.10)",
+                        },
+                      ]}
                       onPress={goPelekanReviewTests}
                     >
-                      <Text style={[styles.btnText, { color: palette.text }]}>ادامه آزمون‌ها</Text>
+                      <Text style={[styles.btnText, { color: palette.text }]}>
+                        ادامه آزمون‌ها
+                      </Text>
                     </Pressable>
                   </>
                 ) : reviewDone && !hasUsableResult ? (
-  <>
-    <Text style={[styles.rtl, { color: palette.sub2, marginTop: 8, lineHeight: 20 }]}>
-      نتیجه هنوز آماده نشده یا کامل دریافت نشده. یک‌بار تازه‌سازی را بزن.
-    </Text>
+                  <>
+                    <Text
+                      style={[
+                        styles.rtl,
+                        { color: palette.sub2, marginTop: 8, lineHeight: 20 },
+                      ]}
+                    >
+                      نتیجه هنوز آماده نشده یا کامل دریافت نشده. یک‌بار
+                      تازه‌سازی را بزن.
+                    </Text>
 
-    <View style={{ height: 12 }} />
+                    <View style={{ height: 12 }} />
 
-    <Pressable
-      style={[styles.btnPrimary, { borderColor: palette.border }]}
-      onPress={fetchAll}
-    >
-      <Text style={[styles.btnText, { color: palette.text }]}>تازه‌سازی نتیجه</Text>
-    </Pressable>
-  </>
-) : reviewDone ? (
+                    <Pressable
+                      style={[
+                        styles.btnPrimary,
+                        { borderColor: palette.border },
+                      ]}
+                      onPress={fetchAll}
+                    >
+                      <Text style={[styles.btnText, { color: palette.text }]}>
+                        تازه‌سازی نتیجه
+                      </Text>
+                    </Pressable>
+                  </>
+                ) : reviewDone ? (
                   <>
                     <View style={{ height: 10 }} />
-                    <View style={[styles.oneLook, { borderColor: palette.border2 }]}>
-                      <Text style={[styles.h2, { color: palette.text, textAlign: "center" as any }]}>وضعیت کلی تو (در یک نگاه)</Text>
+                    <View
+                      style={[styles.oneLook, { borderColor: palette.border2 }]}
+                    >
+                      <Text
+                        style={[
+                          styles.h2,
+                          { color: palette.text, textAlign: "center" as any },
+                        ]}
+                      >
+                        وضعیت کلی تو (در یک نگاه)
+                      </Text>
 
                       <View style={{ height: 10 }} />
-                      <InlineAudioPlayer url={reviewAudio.url} palette={palette} />
+                      <SharedInlineAudioPlayer
+                        key={reviewAudio.url}
+                        url={reviewAudio.url}
+                        storageKey={`review:interpretation:${reviewAudio.key}:v1`}
+                        palette={palette}
+                        expanded={true}
+                        isActive={activeAudioKey === "review"}
+                        onPlayRequest={() => activateAudio("review")}
+                        onPauseRequest={() => deactivateAudio("review")}
+                        onPlaybackFinish={() => deactivateAudio("review")}
+                      />
 
-                      <Text style={[styles.rtl, { color: palette.sub2, marginTop: 10, lineHeight: 20 }]}>
+                      <Text
+                        style={[
+                          styles.rtl,
+                          {
+                            color: palette.sub2,
+                            marginTop: 10,
+                            lineHeight: 20,
+                          },
+                        ]}
+                      >
                         {summary?.oneLook || result?.message || "—"}
                       </Text>
 
                       {!!summary?.nextStep && (
-                        <View style={[styles.nextStep, { borderColor: "rgba(212,175,55,.25)" }]}>
-                          <Text style={[styles.h3, { color: palette.gold }]}>گام پیشنهادی بعدی</Text>
-                          <Text style={[styles.rtl, { color: palette.sub, marginTop: 6, lineHeight: 20 }]}>{summary.nextStep}</Text>
+                        <View
+                          style={[
+                            styles.nextStep,
+                            { borderColor: "rgba(212,175,55,.25)" },
+                          ]}
+                        >
+                          <Text style={[styles.h3, { color: palette.gold }]}>
+                            گام پیشنهادی بعدی
+                          </Text>
+                          <Text
+                            style={[
+                              styles.rtl,
+                              {
+                                color: palette.sub,
+                                marginTop: 6,
+                                lineHeight: 20,
+                              },
+                            ]}
+                          >
+                            {summary.nextStep}
+                          </Text>
 
                           {!!returnOne && (
-                            <View style={[styles.returnBox, { borderColor: "rgba(233,138,21,.25)" }]}>
-                              <Text style={[styles.h3, { color: palette.orange }]}>احتمال برگشت (جمع‌بندی)</Text>
-                              <Text style={[styles.rtl, { color: palette.sub, marginTop: 6, lineHeight: 20 }]}>{String(returnOne)}</Text>
+                            <View
+                              style={[
+                                styles.returnBox,
+                                { borderColor: "rgba(233,138,21,.25)" },
+                              ]}
+                            >
+                              <Text
+                                style={[styles.h3, { color: palette.orange }]}
+                              >
+                                احتمال برگشت (جمع‌بندی)
+                              </Text>
+                              <Text
+                                style={[
+                                  styles.rtl,
+                                  {
+                                    color: palette.sub,
+                                    marginTop: 6,
+                                    lineHeight: 20,
+                                  },
+                                ]}
+                              >
+                                {String(returnOne)}
+                              </Text>
                               {!!returnStep && (
-                                <Text style={[styles.rtl, { color: palette.sub2, marginTop: 8, lineHeight: 20 }]}>
+                                <Text
+                                  style={[
+                                    styles.rtl,
+                                    {
+                                      color: palette.sub2,
+                                      marginTop: 8,
+                                      lineHeight: 20,
+                                    },
+                                  ]}
+                                >
                                   {String(returnStep)}
                                 </Text>
                               )}
@@ -1202,8 +1215,15 @@ if (!token) {
                     </View>
 
                     <View style={{ height: 12 }} />
-                    <Pressable style={[styles.btn, { borderColor: palette.border }]} onPress={reviewInProgress ? goPelekanReviewTests : goPelekan}>
-                      <Text style={[styles.btnText, { color: palette.text }]}>رفتن به پلکان درمــــان</Text>
+                    <Pressable
+                      style={[styles.btn, { borderColor: palette.border }]}
+                      onPress={
+                        reviewInProgress ? goPelekanReviewTests : goPelekan
+                      }
+                    >
+                      <Text style={[styles.btnText, { color: palette.text }]}>
+                        رفتن به پلکان درمــــان
+                      </Text>
                     </Pressable>
 
                     <View style={{ height: 12 }} />
@@ -1221,11 +1241,20 @@ if (!token) {
 
                     {(test1Diagrams.length > 0 || test2Diagrams.length > 0) && (
                       <View style={{ marginTop: 14 }}>
-                        <Text style={[styles.h2, { color: palette.text }]}>جزئیات تحلیلی</Text>
+                        <Text style={[styles.h2, { color: palette.text }]}>
+                          جزئیات تحلیلی
+                        </Text>
 
                         {test1Diagrams.length > 0 && (
                           <View style={{ marginTop: 10 }}>
-                            <Text style={[styles.sectionTitle, { color: palette.sub }]}>آزمون ۱: بازسنجی رابطه</Text>
+                            <Text
+                              style={[
+                                styles.sectionTitle,
+                                { color: palette.sub },
+                              ]}
+                            >
+                              آزمون ۱: بازسنجی رابطه
+                            </Text>
                             {test1Diagrams.map((d, idx) => (
                               <DiagramCard key={`${d.key}-${idx}`} item={d} />
                             ))}
@@ -1234,7 +1263,14 @@ if (!token) {
 
                         {!didSkipTest2 && test2Diagrams.length > 0 && (
                           <View style={{ marginTop: 14 }}>
-                            <Text style={[styles.sectionTitle, { color: palette.sub }]}>آزمون ۲: آیا برمی‌گرده؟</Text>
+                            <Text
+                              style={[
+                                styles.sectionTitle,
+                                { color: palette.sub },
+                              ]}
+                            >
+                              آزمون ۲: آیا برمی‌گرده؟
+                            </Text>
                             {test2Diagrams.map((d, idx) => (
                               <DiagramCard key={`${d.key}-${idx}`} item={d} />
                             ))}
@@ -1247,14 +1283,27 @@ if (!token) {
                   </>
                 ) : (
                   <>
-                    <Text style={[styles.rtl, { color: palette.sub2, marginTop: 8, lineHeight: 20 }]}>
+                    <Text
+                      style={[
+                        styles.rtl,
+                        { color: palette.sub2, marginTop: 8, lineHeight: 20 },
+                      ]}
+                    >
                       وضعیت آزمون‌ها نامشخصه. برای همگام‌سازی وارد پلکان شو.
                     </Text>
 
                     <View style={{ height: 12 }} />
 
-                    <Pressable style={[styles.btnPrimary, { borderColor: palette.border }]} onPress={goPelekan}>
-                      <Text style={[styles.btnText, { color: palette.text }]}>رفتن به پلکان درمــــان</Text>
+                    <Pressable
+                      style={[
+                        styles.btnPrimary,
+                        { borderColor: palette.border },
+                      ]}
+                      onPress={goPelekan}
+                    >
+                      <Text style={[styles.btnText, { color: palette.text }]}>
+                        رفتن به پلکان درمــــان
+                      </Text>
                     </Pressable>
                   </>
                 )}
@@ -1262,14 +1311,25 @@ if (!token) {
 
               <View style={{ height: 14 }} />
 
-              <Pressable style={[styles.btn, { borderColor: palette.border }]} onPress={reviewInProgress ? goPelekanReviewTests : goPelekan}>
-                <Text style={[styles.btnText, { color: palette.text }]}>رفتن به پلکان درمــــان</Text>
+              <Pressable
+                style={[styles.btn, { borderColor: palette.border }]}
+                onPress={reviewInProgress ? goPelekanReviewTests : goPelekan}
+              >
+                <Text style={[styles.btnText, { color: palette.text }]}>
+                  رفتن به پلکان درمــــان
+                </Text>
               </Pressable>
 
               <View style={{ height: 10 }} />
 
               <Pressable
-                style={[styles.btnGhost, { borderColor: palette.border, backgroundColor: "rgba(255,255,255,.04)" }]}
+                style={[
+                  styles.btnGhost,
+                  {
+                    borderColor: palette.border,
+                    backgroundColor: "rgba(255,255,255,.04)",
+                  },
+                ]}
                 onPress={fetchAll}
                 disabled={loading || authLoading}
               >
@@ -1333,10 +1393,25 @@ const styles = StyleSheet.create({
     padding: 12,
   },
 
-  h2: { fontSize: 14, fontWeight: "900", textAlign: "center" as any, writingDirection: "rtl" as any },
-  h3: { fontSize: 12, fontWeight: "900", textAlign: "right" as any, writingDirection: "rtl" as any },
+  h2: {
+    fontSize: 14,
+    fontWeight: "900",
+    textAlign: "center" as any,
+    writingDirection: "rtl" as any,
+  },
+  h3: {
+    fontSize: 12,
+    fontWeight: "900",
+    textAlign: "right" as any,
+    writingDirection: "rtl" as any,
+  },
 
-  oneLook: { borderWidth: 1, borderRadius: 16, padding: 12, backgroundColor: "rgba(255,255,255,.02)" },
+  oneLook: {
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 12,
+    backgroundColor: "rgba(255,255,255,.02)",
+  },
 
   nextStep: {
     marginTop: 12,
@@ -1387,65 +1462,24 @@ const styles = StyleSheet.create({
   },
   barFill: { height: "100%" },
 
-  btn: { borderWidth: 1, borderRadius: 14, paddingVertical: 12, alignItems: "center" },
-  btnPrimary: { borderWidth: 1, borderRadius: 14, paddingVertical: 12, alignItems: "center" },
-  btnGhost: { borderWidth: 1, borderRadius: 14, paddingVertical: 12, alignItems: "center" },
-
-  btnText: { fontSize: 14, fontWeight: "900", writingDirection: "rtl" as any },
-
-  audioRow: {
+  btn: {
     borderWidth: 1,
     borderRadius: 14,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    overflow: "hidden",
-  },
-
-  audioInnerRow: {
-    flexDirection: "row",
+    paddingVertical: 12,
     alignItems: "center",
-    width: "100%",
   },
-
-  audioPlayBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 999,
+  btnPrimary: {
     borderWidth: 1,
+    borderRadius: 14,
+    paddingVertical: 12,
     alignItems: "center",
-    justifyContent: "center",
-    flexShrink: 0,
   },
-
-  audioBarCol: {
-    flex: 1,
-    marginLeft: 12,
-    marginRight: 10,
-    justifyContent: "center",
-  },
-
-  audioBarWrap: {
-    height: 8,
+  btnGhost: {
     borderWidth: 1,
-    borderRadius: 999,
-    overflow: "hidden",
+    borderRadius: 14,
+    paddingVertical: 12,
+    alignItems: "center",
   },
 
-  audioBarFill: {
-    height: "100%",
-  },
-    audioLoadStatus: {
-    marginTop: 4,
-    fontSize: 10,
-    fontWeight: "800",
-    textAlign: "center",
-    writingDirection: "rtl",
-  },
-    audioTimeInline: {
-    marginTop: 6,
-    fontSize: 11,
-    fontWeight: "700",
-    textAlign: "center",
-    writingDirection: "ltr",
-  },
+  btnText: { fontSize: 14, fontWeight: "900", writingDirection: "rtl" as any },
 });

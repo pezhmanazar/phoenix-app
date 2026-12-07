@@ -591,6 +591,12 @@ export const AUDIO_KEYS = {
     lesson25: "media/audio/mashaal/25-deciding-the-path-forward.mp3",
   },
 
+    baseline: {
+    manageable: "media/audio/baseline/baseline-result-manageable.mp3",
+    moderate: "media/audio/baseline/baseline-result-moderate.mp3",
+    severe: "media/audio/baseline/baseline-result-severe.mp3",
+  },
+
   review: {
     danger: "media/audio/review/review-danger.mp3",
     draining: "media/audio/review/review-draining.mp3",
