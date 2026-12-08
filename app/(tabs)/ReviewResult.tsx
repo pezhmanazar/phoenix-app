@@ -544,8 +544,12 @@ export default function ReviewResult() {
 
   const baselineScore = useMemo(() => {
     const n = baselineSession?.totalScore ?? null;
+
+    if (n == null) return null;
+
     const v = Number(n);
     if (!Number.isFinite(v)) return null;
+
     return clamp(v, 0, BASELINE_MAX_SCORE);
   }, [baselineSession]);
 
@@ -567,6 +571,7 @@ export default function ReviewResult() {
 
   const baselineExplain = useMemo(() => {
     const safeText =
+      baselineSession?.interpretationText ??
       baselineSession?.scalesJson?.interpretationTextSafe ??
       baselineSession?.scalesJson?.interpretationSafe ??
       baselineSession?.interpretationTextSafe ??
@@ -954,7 +959,11 @@ export default function ReviewResult() {
                     </View>
 
                     <BaselineInterpretation
-                      level={baselineSession?.scalesJson?.level ?? null}
+                      level={
+                        baselineSession?.level ??
+                        baselineSession?.scalesJson?.level ??
+                        null
+                      }
                       interpretationText={baselineExplain}
                       palette={palette}
                       isActive={activeAudioKey === "baseline"}
