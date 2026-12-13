@@ -33,11 +33,11 @@ model Ticket {
   status      TicketStatus @default(open)
   type        TicketType   @default(tech)
 
-  pinned       Boolean @default(false)
-  unread       Boolean @default(false)
+  pinned                     Boolean @default(false)
+  unread                     Boolean @default(false)
   userLastSeenAdminMessageId String?
-  openedById   String?
-  openedByName String?
+  openedById                 String?
+  openedByName               String?
 
   assignedAdminId String?
   assignedAdmin   Admin?  @relation("AssignedTickets", fields: [assignedAdminId], references: [id], onDelete: SetNull)
@@ -164,6 +164,10 @@ model User {
 
   // ✅ NEW: Assessment Sessions (برای ذخیره پایدار آزمون‌های در حال انجام)
   assessmentSessions AssessmentSession[] // ✅ NEW
+
+  // Baseline follow-up
+  baselineFollowupSessions BaselineFollowupSession[]
+  sookhtanRepeatEvents     SookhtanRepeatEvent[]
 
   // ✅ Pelekan (new relations)
   pelekanDayProgress  PelekanDayProgress[]
@@ -379,6 +383,87 @@ model AssessmentSession {
 }
 
 /**
+ * -------------------- Baseline Follow-up --------------------
+ */
+
+enum BaselineFollowupDecision {
+  continue_path
+  repeat_from_day_7
+  repeat_from_day_1
+}
+
+model BaselineFollowupSession {
+  id String @id @default(uuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  wave   Int
+  status AssessmentSessionStatus @default(in_progress)
+
+  scoringVersion Int @default(1)
+
+  currentIndex Int @default(0)
+  totalItems   Int @default(0)
+
+  answersJson Json?
+
+  // Fixed duration answer from the initial baseline
+  initialDurationOptionIndex Int
+
+  // Scores and comparisons
+  initialScore    Int
+  comparisonWave  Int
+  comparisonScore Int
+
+  totalScore   Int?
+  level        String?
+  delta        Int?
+  overallDelta Int?
+
+  // Interpretation and recommendation
+  scenarioCode   String?
+  recommendation BaselineFollowupDecision?
+  resultJson     Json?
+
+  // User's final decision
+  decision   BaselineFollowupDecision?
+  decisionAt DateTime?
+
+  startedAt    DateTime  @default(now())
+  completedAt  DateTime?
+  resultSeenAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  repeatEvent SookhtanRepeatEvent?
+
+  @@unique([userId, wave])
+  @@index([userId, status])
+}
+
+model SookhtanRepeatEvent {
+  id String @id @default(uuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  followupSessionId String                  @unique
+  followupSession   BaselineFollowupSession @relation(fields: [followupSessionId], references: [id], onDelete: Cascade)
+
+  fromDay Int
+  toDay   Int @default(14)
+
+  affectedDayIds String[]
+
+  createdAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  @@index([userId, createdAt])
+}
+
+/**
  * ======================================================================
  * =========================  PELEKAN v1 MODELS  =========================
  * ======================================================================
@@ -496,6 +581,9 @@ model PelekanTaskProgress {
 
   isDone Boolean   @default(false)
   doneAt DateTime?
+
+  // XP protected across therapeutic repetitions
+  protectedXp Int @default(0)
 
   @@unique([userId, taskId])
   @@index([userId, dayId])
