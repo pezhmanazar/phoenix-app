@@ -1,5 +1,11 @@
 //phoenix-app\phoenix-backend\services\pelekan\dayBasedStages.js
 import { syncUserAchievements } from "../achievements/achievementService.js";
+
+import {
+  BaselineFollowupError,
+  getSookhtanDays,
+  runFollowupTransaction,
+} from "./baselineFollowupService.js";
 const DAY_BASED_STAGE_CODES = [
   "gosastan",
   "sookhtan",
@@ -7,6 +13,11 @@ const DAY_BASED_STAGE_CODES = [
   "ziestan",
   "sakhtan",
   "rastan",
+];
+
+const DAY_TASK_XP_REASONS = [
+  "pelekan_day_task_completed",
+  "pelekan_day_task_uncompleted",
 ];
 
 export function isDayBasedStageCode(stageCode) {
@@ -96,6 +107,27 @@ async function getTaskProgressMap(prisma, userId, dayIds) {
   });
 
   return new Map(rows.map((row) => [row.taskId, row]));
+}
+
+async function getNetTaskXpByProgressId(tx, userId, progressIds) {
+  if (progressIds.length === 0) {
+    return new Map();
+  }
+
+  const rows = await tx.xpLedger.groupBy({
+    by: ["refId"],
+    where: {
+      userId,
+      reason: { in: DAY_TASK_XP_REASONS },
+      refType: "pelekan_task_progress",
+      refId: { in: progressIds },
+    },
+    _sum: { amount: true },
+  });
+
+  return new Map(
+    rows.map((row) => [row.refId, row._sum.amount ?? 0]),
+  );
 }
 
 async function resolveCurrentDay({ prisma, userId, stageCode }) {
@@ -546,7 +578,7 @@ export async function completeDayBasedTask({
 
   const now = new Date();
 
-  const transactionResult = await prisma.$transaction(async (tx) => {
+  const transactionResult = await runFollowupTransaction(prisma, async (tx) => {
     const resolved = await resolveCurrentDay({
       prisma: tx,
       userId,
@@ -624,39 +656,50 @@ export async function completeDayBasedTask({
     const blockedByEmotionalNoContact =
       isNoContactTask && noContactMeta?.eventType === "emotional";
 
+        const repeatEvent =
+      stageCode === "sookhtan"
+        ? await tx.sookhtanRepeatEvent.findFirst({
+            where: {
+              userId,
+              affectedDayIds: { has: currentDay.id },
+              completedAt: null,
+            },
+            select: { id: true },
+          })
+        : null;
+
+    const protectedXp = taskProgress.protectedXp ?? 0;
+    const trackNetXp = Boolean(repeatEvent) || protectedXp > 0;
+    const xpByProgressId = trackNetXp
+      ? await getNetTaskXpByProgressId(tx, userId, [taskProgress.id])
+      : null;
+    const netXp = xpByProgressId?.get(taskProgress.id) ?? 0;
+
     const shouldAwardXp =
       willBeDone &&
       !wasDoneBefore &&
       taskXpReward > 0 &&
-      !blockedByEmotionalNoContact;
+      !blockedByEmotionalNoContact &&
+      (!trackNetXp || (protectedXp === 0 && netXp <= 0));
 
-    let awardedXp = 0;
-    let revokedXp = 0;
+    const shouldRevokeXp =
+      !willBeDone && wasDoneBefore && taskXpReward > 0;
 
-    if (shouldAwardXp) {
-      awardedXp = taskXpReward;
+    const awardedXp = shouldAwardXp ? taskXpReward : 0;
+    const revokedXp = shouldRevokeXp
+      ? trackNetXp
+        ? Math.min(taskXpReward, Math.max(0, netXp - protectedXp))
+        : taskXpReward
+      : 0;
 
+    if (awardedXp > 0 || revokedXp > 0) {
       await tx.xpLedger.create({
         data: {
           userId,
-          amount: awardedXp,
-          reason: "pelekan_day_task_completed",
-          refType: "pelekan_task_progress",
-          refId: taskProgress.id,
-        },
-      });
-    }
-
-    const shouldRevokeXp = !willBeDone && wasDoneBefore && taskXpReward > 0;
-
-    if (shouldRevokeXp) {
-      revokedXp = taskXpReward;
-
-      await tx.xpLedger.create({
-        data: {
-          userId,
-          amount: -revokedXp,
-          reason: "pelekan_day_task_uncompleted",
+          amount: awardedXp - revokedXp,
+          reason: awardedXp > 0
+            ? "pelekan_day_task_completed"
+            : "pelekan_day_task_uncompleted",
           refType: "pelekan_task_progress",
           refId: taskProgress.id,
         },
@@ -675,18 +718,10 @@ export async function completeDayBasedTask({
       lastActivityAt: now,
     };
 
-    if (shouldAwardXp && shouldRevokeXp) {
-      dayUpdateData.xpEarned = {
-        increment: awardedXp - revokedXp,
-      };
-    } else if (shouldAwardXp) {
-      dayUpdateData.xpEarned = {
-        increment: awardedXp,
-      };
-    } else if (shouldRevokeXp) {
-      dayUpdateData.xpEarned = {
-        decrement: revokedXp,
-      };
+    const xpDelta = awardedXp - revokedXp;
+
+    if (xpDelta !== 0) {
+      dayUpdateData.xpEarned = { increment: xpDelta };
     }
 
     if (summary.allRequiredDone) {
@@ -871,13 +906,39 @@ export async function resetCurrentDay({ prisma, userId, stageCode }) {
     const { currentDay, currentDayProgress } = resolved;
     if (!currentDay?.id) return buildError("CURRENT_DAY_NOT_FOUND");
 
+        const repeatEvent =
+      stageCode === "sookhtan"
+        ? await tx.sookhtanRepeatEvent.findFirst({
+            where: {
+              userId,
+              affectedDayIds: { has: currentDay.id },
+            },
+            select: { id: true },
+          })
+        : null;
+
+    if (repeatEvent && currentDayProgress?.status !== "active") {
+      return buildError("DAY_ALREADY_COMPLETED");
+    }
+
     const existingTaskProgresses = await tx.pelekanTaskProgress.findMany({
       where: { userId, dayId: currentDay.id },
-      select: { id: true, taskId: true, isDone: true, doneAt: true },
+      select: {
+        id: true,
+        taskId: true,
+        isDone: true,
+        doneAt: true,
+        protectedXp: true,
+      },
     });
 
+    const protectedDayXp = existingTaskProgresses.reduce(
+      (total, row) => total + row.protectedXp,
+      0,
+    );
+
     const completedProgressIds = existingTaskProgresses
-      .filter((row) => row.isDone)
+      .filter((row) => row.isDone && row.protectedXp === 0)
       .map((row) => row.id);
 
     if (completedProgressIds.length > 0) {
@@ -897,7 +958,7 @@ export async function resetCurrentDay({ prisma, userId, stageCode }) {
       isNoContactTaskCode(task.code),
     );
 
-    if (hadNoContactTask) {
+      if (hadNoContactTask && !repeatEvent) {
       const noContactTaskIds = (currentDay.tasks || [])
         .filter((task) => isNoContactTaskCode(task.code))
         .map((task) => task.id);
@@ -934,7 +995,7 @@ export async function resetCurrentDay({ prisma, userId, stageCode }) {
         unlockedNextAt: null,
         startedAt: now,
         lastActivityAt: now,
-        xpEarned: 0,
+        xpEarned: protectedDayXp,
         resetCount: { increment: 1 },
         lastResetAt: now,
       },
@@ -967,4 +1028,91 @@ export async function resetCurrentDay({ prisma, userId, stageCode }) {
       })),
     };
   });
+}
+
+export async function resetSookhtanForRepeat(
+  tx,
+  { userId, fromDay, toDay, affectedDayIds },
+) {
+  const days = await getSookhtanDays(tx);
+
+  if ((fromDay !== 1 && fromDay !== 7) || toDay !== days.length) {
+    throw new BaselineFollowupError("INVALID_SOOKHTAN_REPEAT_RANGE");
+  }
+
+  const dayIds = days.slice(fromDay - 1, toDay).map((day) => day.id);
+
+  if (
+    !Array.isArray(affectedDayIds) ||
+    affectedDayIds.length !== dayIds.length ||
+    dayIds.some((id, index) => id !== affectedDayIds[index])
+  ) {
+    throw new BaselineFollowupError("INVALID_SOOKHTAN_REPEAT_DAYS");
+  }
+
+  const taskProgressRows = await tx.pelekanTaskProgress.findMany({
+    where: { userId, dayId: { in: dayIds } },
+    select: { id: true, dayId: true, protectedXp: true },
+  });
+
+  const xpByProgressId = await getNetTaskXpByProgressId(
+    tx,
+    userId,
+    taskProgressRows.map((row) => row.id),
+  );
+
+  const protectedXpByDay = new Map();
+
+  for (const row of taskProgressRows) {
+    const netXp = xpByProgressId.get(row.id) ?? 0;
+    const protectedXp = Math.max(row.protectedXp, netXp);
+
+    if (protectedXp !== row.protectedXp) {
+      await tx.pelekanTaskProgress.update({
+        where: { id: row.id },
+        data: { protectedXp },
+      });
+    }
+
+    protectedXpByDay.set(
+      row.dayId,
+      (protectedXpByDay.get(row.dayId) ?? 0) + protectedXp,
+    );
+  }
+
+  await tx.pelekanTaskProgress.updateMany({
+    where: { userId, dayId: { in: dayIds } },
+    data: {
+      isDone: false,
+      doneAt: null,
+    },
+  });
+
+  const now = new Date();
+  const firstDayId = dayIds[0];
+
+  for (const dayId of dayIds) {
+    const isFirstDay = dayId === firstDayId;
+
+    const updated = await tx.pelekanDayProgress.updateMany({
+      where: { userId, dayId, status: "completed" },
+      data: {
+        status: isFirstDay ? "active" : "locked",
+        completionPercent: 0,
+        startedAt: isFirstDay ? now : null,
+        completedAt: null,
+        minDoneAt: null,
+        fullDoneAt: null,
+        unlockedNextAt: null,
+        lastActivityAt: isFirstDay ? now : null,
+        xpEarned: protectedXpByDay.get(dayId) ?? 0,
+      },
+    });
+
+    if (updated.count !== 1) {
+      throw new BaselineFollowupError("SOOKHTAN_REPEAT_DAY_NOT_COMPLETED", {
+        dayId,
+      });
+    }
+  }
 }

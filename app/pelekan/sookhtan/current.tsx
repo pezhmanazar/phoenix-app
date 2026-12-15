@@ -2,6 +2,7 @@
 import AppBannerModal from "@/components/ui/AppBannerModal";
 import { useAuth } from "@/hooks/useAuth";
 import { useMoodHistory } from "@/hooks/useMoodHistory";
+import { syncSookhtanRepeatCleanup } from "@/lib/pelekan/applySookhtanRepeatCleanup";
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect } from "@react-navigation/native";
@@ -182,6 +183,10 @@ export default function SookhtanCurrentScreen() {
           throw new Error(json?.error || json?.message || `HTTP_${res.status}`);
         }
 
+      if (json.currentDay?.status === "active") {
+          await syncSookhtanRepeatCleanup(token);
+        }
+
         setData(json);
       } catch (e: any) {
         setError(e?.message || "در دریافت اطلاعات سوختن خطایی رخ داد.");
@@ -244,9 +249,9 @@ const handleResetDay = async () => {
 
     const result = await res.json().catch(() => null);
 
-    if (!res.ok) {
-  throw new Error(result?.message || "ریست روز انجام نشد.");
-}
+        if (!res.ok || result?.ok !== true) {
+      throw new Error(result?.message || result?.error || "ریست روز انجام نشد.");
+    }
 
     const dayCode = String(data?.currentDay?.id || "").trim();
 

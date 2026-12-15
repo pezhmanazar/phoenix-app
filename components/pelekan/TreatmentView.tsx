@@ -23,10 +23,10 @@ import {
   View,
 } from "react-native";
 import Svg, { Path } from "react-native-svg";
-import StageNode from "./map/StageNode";
 import ActionNode from "./map/ActionNode";
 import DayNode from "./map/DayNode";
 import PelekanPath from "./map/PelekanPath";
+import StageNode from "./map/StageNode";
 
 /* ----------------------------- Types ----------------------------- */
 export type PlanStatus = "free" | "pro" | "expired" | "expiring";
@@ -131,13 +131,21 @@ export type StageNodeItem = {
   active?: boolean;
 };
 
+export type FollowupItem = {
+  kind: "followup";
+  id: string;
+  zig: "L" | "R";
+  active: boolean;
+};
+
 export type ListItem =
   | HeaderItem
   | DayItem
   | SpacerItem
   | ResultsItem
   | StartItem
-  | StageNodeItem;
+  | StageNodeItem
+  | FollowupItem;
 
 type Props = {
   item: ListItem;
@@ -149,6 +157,7 @@ type Props = {
     opts?: { mode: "active" | "preview" },
   ) => void;
   onTapResults?: () => void;
+  onTapFollowup?: () => void;
   onTapStart?: () => void;
 };
 
@@ -272,6 +281,7 @@ const TreatmentView = memo(function TreatmentView({
   state,
   onTapActiveDay,
   onTapResults,
+  onTapFollowup,
   onTapStart,
 }: Props) {
   const router = useRouter();
@@ -353,6 +363,54 @@ const TreatmentView = memo(function TreatmentView({
   );
 
   if (item.kind === "spacer") return <View style={{ height: 0 }} />;
+
+    if (item.kind === "followup") {
+    const nodeX = item.zig === "L" ? NODE_X_LEFT : NODE_X_RIGHT;
+    const pathD = `
+      M ${MID_X} ${CELL_H}
+      C ${MID_X} ${CELL_H - 30}, ${nodeX} ${CELL_H * 0.65}, ${nodeX} ${CELL_H / 2}
+      C ${nodeX} ${CELL_H * 0.35}, ${MID_X} 30, ${MID_X} 0
+    `;
+
+    return (
+      <View style={{ height: CELL_H, width: PATH_W, alignSelf: "center" }}>
+        <PelekanPath
+          pathD={pathD}
+          done={false}
+          idleColor={palette.pathIdle}
+          doneColor={palette.pathDone}
+        />
+
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="سنجش پیشرفت"
+          activeOpacity={0.9}
+          onPress={onTapFollowup}
+          style={[
+            styles.node,
+            {
+              left: nodeX - NODE_R,
+              top: CELL_H / 2 - NODE_R,
+              backgroundColor: item.active
+                ? palette.node.availableBg
+                : palette.node.lockedBg,
+              borderColor: item.active
+                ? palette.node.availableBorder
+                : palette.node.lockedBorder,
+            },
+          ]}
+        >
+          <Image
+            source={pelekanIcons.assessment}
+            style={{ width: 26, height: 26, resizeMode: "contain" }}
+          />
+          <Text style={[styles.nodeText, { color: palette.text }]}>
+            سنجش
+          </Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
 
   // ✅ results (دایره سنجش) — خط صاف عمودی
   if (item.kind === "results") {

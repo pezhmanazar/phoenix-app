@@ -107,13 +107,13 @@ export default function Baseline({
 
   const [baselineAudioActive, setBaselineAudioActive] = useState(false);
 
-useFocusEffect(
-  useCallback(() => {
-    return () => {
-      setBaselineAudioActive(false);
-    };
-  }, []),
-);
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        setBaselineAudioActive(false);
+      };
+    }, []),
+  );
 
   const [step, setStep] = useState<UiStep>(null);
   const [nav, setNav] = useState<Nav>({
@@ -673,23 +673,23 @@ useFocusEffect(
               </Text>
 
               <BaselineInterpretation
-  level={completedResult.level}
-  interpretationText={interpretationText}
-  palette={palette}
-  isActive={baselineAudioActive}
-  onPlayRequest={() => setBaselineAudioActive(true)}
-  onPauseRequest={() => setBaselineAudioActive(false)}
-  onPlaybackFinish={() => setBaselineAudioActive(false)}
-/>
+                level={completedResult.level}
+                interpretationText={interpretationText}
+                palette={palette}
+                isActive={baselineAudioActive}
+                onPlayRequest={() => setBaselineAudioActive(true)}
+                onPauseRequest={() => setBaselineAudioActive(false)}
+                onPlaybackFinish={() => setBaselineAudioActive(false)}
+              />
 
               <View style={{ height: 14 }} />
 
               <Pressable
                 disabled={busy}
                 onPress={() => {
-  setBaselineAudioActive(false);
-  void markSeen();
-}}
+                  setBaselineAudioActive(false);
+                  void markSeen();
+                }}
                 style={[
                   styles.btnPrimary,
                   {

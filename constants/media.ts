@@ -597,6 +597,22 @@ export const AUDIO_KEYS = {
     severe: "media/audio/baseline/baseline-result-severe.mp3",
   },
 
+    baselineFollowup: {
+    F01: "media/audio/baseline-followup/f01.mp3",
+    F02: "media/audio/baseline-followup/f02.mp3",
+    F03: "media/audio/baseline-followup/f03.mp3",
+    F04: "media/audio/baseline-followup/f04.mp3",
+    F05: "media/audio/baseline-followup/f05.mp3",
+    F06: "media/audio/baseline-followup/f06.mp3",
+    F07: "media/audio/baseline-followup/f07.mp3",
+    F08: "media/audio/baseline-followup/f08.mp3",
+    F09: "media/audio/baseline-followup/f09.mp3",
+    F10: "media/audio/baseline-followup/f10.mp3",
+    F11: "media/audio/baseline-followup/f11.mp3",
+    F12: "media/audio/baseline-followup/f12.mp3",
+    persistent_pressure: "media/audio/baseline-followup/persistent-pressure.mp3",
+  },
+
   review: {
     danger: "media/audio/review/review-danger.mp3",
     draining: "media/audio/review/review-draining.mp3",

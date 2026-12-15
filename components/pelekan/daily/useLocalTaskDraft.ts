@@ -25,6 +25,25 @@ export async function clearAllPelekanDrafts() {
   return draftKeys;
 }
 
+export async function clearPelekanDraftsByDayCodes(
+  dayCodes: readonly string[],
+) {
+  const prefixes = [...new Set(dayCodes)]
+    .filter((dayCode) => dayCode.length > 0)
+    .map((dayCode) => `pelekan:draft:${dayCode}:`);
+
+  if (prefixes.length === 0) return;
+
+  const keys = await AsyncStorage.getAllKeys();
+  const matchingKeys = keys.filter((key) =>
+    prefixes.some((prefix) => key.startsWith(prefix)),
+  );
+
+  if (matchingKeys.length > 0) {
+    await AsyncStorage.multiRemove(matchingKeys);
+  }
+}
+
 export function useLocalTaskDraft(dayCode: string, taskCode: string) {
   const storageKey = useMemo(() => getDraftKey(dayCode, taskCode), [dayCode, taskCode]);
 

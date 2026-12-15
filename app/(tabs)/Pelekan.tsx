@@ -3,6 +3,7 @@ import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
 import { useFocusEffect } from "@react-navigation/native";
+import * as Notifications from "expo-notifications";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, {
   useCallback,
@@ -26,6 +27,7 @@ import {
   SafeAreaView,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
+import { getUnreadNotificationCount } from "../../api/notifications";
 import Baseline from "../../components/pelekan/Baseline";
 import ChoosePath from "../../components/pelekan/ChoosePath";
 import IdlePlaceholder from "../../components/pelekan/IdlePlaceholder";
@@ -40,8 +42,6 @@ import PlanStatusBadge from "../../components/PlanStatusBadge";
 import TopBanner from "../../components/TopBanner";
 import { useAuth } from "../../hooks/useAuth";
 import { useUser } from "../../hooks/useUser";
-import { getUnreadNotificationCount } from "../../api/notifications";
-import * as Notifications from "expo-notifications";
 import { getXpJourneyState } from "../../lib/xpJourney";
 import {
   getLastSeenXpLevel,
@@ -84,6 +84,7 @@ type PelekanState = {
   stages: PelekanStage[];
   progress: {
     activeDayId: string | null;
+    activeNodeCode?: string | null;
     dayProgress: any[];
     taskProgress: any[];
     xpTotal: number;
@@ -570,6 +571,9 @@ export default function PelekanTab() {
       state?.progress?.activeDayId || "",
     ).trim();
 
+    const followupActive = state.progress?.activeNodeCode === "hb_followup";
+    const sookhtanIndex = stages.findIndex((stage) => stage.code === "sookhtan");
+
     const activeStageIndex = progressActiveDayId
       ? stages.findIndex((s: any) =>
           (s?.days || []).some(
@@ -583,7 +587,9 @@ export default function PelekanTab() {
       const code = String(st?.code || "").trim();
 
       const isActive = activeStageIndex >= 0 && stageIndex === activeStageIndex;
-      const isPast = activeStageIndex >= 0 && stageIndex < activeStageIndex;
+      const isPast =
+        (activeStageIndex >= 0 && stageIndex < activeStageIndex) ||
+        (followupActive && sookhtanIndex >= 0 && stageIndex <= sookhtanIndex);
 
       const zig: "L" | "R" = zigCounter++ % 2 === 0 ? "L" : "R";
 
@@ -609,6 +615,15 @@ export default function PelekanTab() {
         }
       }
 
+    if (code === "sookhtan") {
+        list.push({
+          kind: "followup",
+          id: "hb_followup",
+          zig: zigCounter++ % 2 === 0 ? "L" : "R",
+          active: followupActive,
+        });
+      }
+
       list.push({ kind: "spacer", id: `sp-${st.id}` } as any);
     }
 
@@ -619,17 +634,23 @@ export default function PelekanTab() {
     state?.baseline?.session,
     state?.review?.session,
     state?.progress?.activeDayId,
+    state?.progress?.activeNodeCode,
   ]);
 
-  const activeDayId = state?.progress?.activeDayId ?? null;
+  const activeDayId = state.progress?.activeDayId ?? null;
+  const activeNodeCode = state.progress?.activeNodeCode;
 
-  const activeIndex = useMemo(() => {
-    if (!activeDayId) return -1;
-    return pathItems.findIndex(
-      (it: any) =>
-        it?.kind === "day" && String(it?.day?.id || "") === String(activeDayId),
-    );
-  }, [pathItems, activeDayId]);
+  const activePathItemId =
+    activeNodeCode === "hb_followup"
+      ? "hb_followup"
+      : activeDayId
+        ? `d-${activeDayId}`
+        : null;
+
+  const activeIndex = useMemo(
+    () => pathItems.findIndex((item) => item.id === activePathItemId),
+    [pathItems, activePathItemId],
+  );
 
   const ITEM_H = 120;
   const SPACER_H = 10;
@@ -661,12 +682,12 @@ export default function PelekanTab() {
 
   useEffect(() => {
     if (view !== "treating") return;
-    if (!activeDayId) return;
+    if (!activePathItemId) return;
     if (activeIndex < 0) return;
     if (!pathItems.length) return;
 
-    if (lastAutoScrolledDayIdRef.current === activeDayId) return;
-    lastAutoScrolledDayIdRef.current = activeDayId;
+    if (lastAutoScrolledDayIdRef.current === activePathItemId) return;
+    lastAutoScrolledDayIdRef.current = activePathItemId;
 
     const task = InteractionManager.runAfterInteractions(() => {
       requestAnimationFrame(() => {
@@ -681,14 +702,14 @@ export default function PelekanTab() {
     });
 
     return () => task.cancel?.();
-  }, [view, activeDayId, activeIndex, pathItems.length]);
+  }, [view, activePathItemId, activeIndex, pathItems.length]);
 
   useEffect(() => {
     if (view !== "treating") {
       setTreatingBoot(false);
       return;
     }
-    if (!activeDayId) {
+    if (!activePathItemId) {
       setTreatingBoot(false);
       return;
     }
@@ -698,7 +719,7 @@ export default function PelekanTab() {
     }
     const t = setTimeout(() => setTreatingBoot(false), 60);
     return () => clearTimeout(t);
-  }, [view, activeDayId, activeIndex, pathItems.length]);
+  }, [view, activePathItemId, activeIndex, pathItems.length]);
 
   /* ----------------------------- Handlers ----------------------------- */
   const resetBaselineToStart = useCallback(async () => {
@@ -985,6 +1006,9 @@ export default function PelekanTab() {
                     state={stateForView as unknown as TreatmentViewState}
                     onTapActiveDay={onTapActiveDay}
                     onTapResults={onTapResults}
+                    onTapFollowup={() =>
+                      router.push("/pelekan/progress-assessment" as any)
+                    }
                     onTapStart={onTapStart}
                   />
                 )}

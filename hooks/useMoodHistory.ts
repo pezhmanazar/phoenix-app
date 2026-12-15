@@ -46,6 +46,33 @@ async function writeMoodHistory(entries: MoodHistoryEntry[]) {
   );
 }
 
+export async function clearPelekanMoodByDayCodes(
+  dayCodes: readonly string[],
+) {
+  const selectedDays = new Set(dayCodes.filter((dayCode) => dayCode.length > 0));
+
+  if (selectedDays.size === 0) return;
+
+  const raw = await AsyncStorage.getItem(MOOD_HISTORY_STORAGE_KEY);
+  if (raw === null) return;
+
+  const stored: unknown = JSON.parse(raw);
+
+  if (!Array.isArray(stored)) {
+    throw new Error("INVALID_PELEKAN_MOOD_HISTORY");
+  }
+
+  const remaining = stored.filter(
+    (entry) => !selectedDays.has(entry?.dayCode),
+  );
+
+  if (remaining.length !== stored.length) {
+    await AsyncStorage.setItem(
+      MOOD_HISTORY_STORAGE_KEY,
+      JSON.stringify(remaining),
+    );
+  }
+}
 export function useMoodHistory() {
   const [entries, setEntries] = useState<MoodHistoryEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);

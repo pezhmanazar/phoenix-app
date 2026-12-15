@@ -3,14 +3,32 @@ import express from "express";
 import authUser from "../middleware/authUser.js";
 import { syncUserAchievements } from "../services/achievements/achievementService.js";
 import {
+  BaselineFollowupError,
+  answerBaselineFollowup,
+  decideBaselineFollowup,
+  getBaselineFollowupHistory,
+  getBaselineFollowupState,
+  markBaselineFollowupResultSeen,
+  previousBaselineFollowup,
+  startBaselineFollowup,
+  submitBaselineFollowup,
+} from "../services/pelekan/baselineFollowupService.js";
+import {
   completeDayBasedTask,
   getDayBasedStageDayState,
   getDayBasedStageState,
   isDayBasedStageCode,
   resetCurrentDay,
+  resetSookhtanForRepeat,
 } from "../services/pelekan/dayBasedStages.js";
 import engineModule from "../services/pelekan/engine.cjs";
 import prisma from "../utils/prisma.js";
+
+import {
+  HB_BASELINE,
+  computeHbBaselineScore,
+  toBaselineUiContent
+} from "../services/pelekan/baselineDefinition.js";
 
 const pelekanEngine = engineModule.default ?? engineModule;
 
@@ -95,260 +113,6 @@ function isDebugAllowed(req) {
 }
 
 // -------------------- Baseline Assessment (hb_baseline) --------------------
-
-const HB_BASELINE_MAX_SCORE = 31;
-
-const HB_BASELINE = {
-  kind: "hb_baseline",
-  meta: {
-    titleFa: "سنجش آسیب شکست عاطفی یا جدایی",
-    maxScore: HB_BASELINE_MAX_SCORE,
-    scoreHintFa: `نمره از ${HB_BASELINE_MAX_SCORE}`,
-    descriptionFa:
-      "این سنجش کمک می‌کنه شدت فشار روانی و جسمی مرتبط با شکست عاطفی یا جدایی رو بهتر بشناسی. در ضمن یادت نره این یک ابزار خودآگاهیه و جایگزین ارزیابی تخصصی نیست.",
-  },
-  consentSteps: [
-    {
-      id: "quiet_place",
-      text: "این سنجش رو در یک جای آروم و بدون مزاحمت انجام بده.",
-      optionText: "متوجه شدم",
-    },
-    {
-      id: "read_calmly",
-      text: "هر سؤال رو با دقت بخون و بعد از فهم دقیق، روی اولین پاسخی که به ذهنت میاد، کلیک کن.",
-      optionText: "متوجه شدم",
-    },
-  ],
-  questions: [
-    {
-      id: "q1_thoughts",
-      text: "وقتی بیداری، چقدر به شکست عاطفی یا جدایی‌ای که تجربه کردی فکر می‌کنی؟\n(این فکر کردن شامل تصاویر، افکار، احساسات، خیال‌پردازی‌ها، یادآوری خاطرات و حسرت‌های مربوط می‌شود.)",
-      options: [
-        { label: "اصلاً فکر نمی‌کنم", score: 0 },
-        { label: "گاهی فکر می‌کنم (کمتر از ۲۵٪ زمان بیداری)", score: 1 },
-        { label: "بعضی وقت‌ها فکر می‌کنم (حدود ۵۰٪ زمان بیداری)", score: 2 },
-        { label: "بیشتر وقت‌ها فکر می‌کنم (حداقل ۷۵٪ زمان بیداری)", score: 3 },
-      ],
-    },
-    {
-      id: "q2_body_sick",
-      text: "وقتی به شکست عاطفی یا جدایی فکر می‌کنی، تا چه اندازه از نظر جسمی احساس ناخوشی می‌کنی؟\nمثل خستگی، عصبانیت، بی‌حالی، حالت تهوع، سردرد و غیره",
-      options: [
-        { label: "اصلاً؛ هیچ احساس جسمی ناخوشایندی در من نیست", score: 0 },
-        {
-          label: "کمی ناخوشم؛ گاهی آشفتگی جسمی یا تحریک‌پذیری گذرا دارم",
-          score: 1,
-        },
-        {
-          label:
-            "تا حدی ناخوشم؛ آشفتگی جسمی واضحی دارم که معمولاً در کمتر از ده دقیقه کم میشه",
-          score: 2,
-        },
-        {
-          label:
-            "خیلی ناخوشم؛ آشفتگی جسمی عمیق دارم که میتونه از چند دقیقه تا چند ساعت طول بکشه",
-          score: 3,
-        },
-      ],
-    },
-    {
-      id: "q3_acceptance",
-      text: "پذیرش واقعیت و دردِ شکست عاطفی یا جدایی برات چقدر آسونه؟",
-      options: [
-        { label: "خیلی سخته، نمی‌تونم باور کنم این اتفاق افتاده", score: 3 },
-        { label: "تا حدی سخته؛ اما معمولاً می‌تونم تحملش کنم", score: 2 },
-        { label: "کمی سخته؛ و می‌تونم تحملش کنم", score: 1 },
-        { label: "اصلاً سخت نیست؛ و می‌تونم ناراحتیش رو مدیریت کنم", score: 0 },
-      ],
-    },
-    {
-      id: "q4_duration",
-      text: "چند وقته درگیر این شکست عاطفی یا جدایی هستی؟",
-      options: [
-        { label: "کمتر از یک ماه", score: 1 },
-        { label: "بیشتر از یک ماه و کمتر از شش ماه", score: 1 },
-        { label: "بیشتر از شش ماه و کمتر از یک سال", score: 2 },
-        { label: "بیشتر از یک سال و کمتر از سه سال", score: 3 },
-        { label: "بیشتر از سه سال", score: 4 },
-      ],
-    },
-    {
-      id: "q5_dreams",
-      text: "معمولاً چقدر خواب مرتبط با این شکست عاطفی یا جدایی رو می‌بینی؟\nاین خواب‌ها باید مرتبط با رابطه قبلی یا پارتنر سابقت باشه.",
-      options: [
-        { label: "حداقل هفته‌ای یک‌بار تا هر شب", score: 3 },
-        { label: "حداقل دو هفته یک‌بار", score: 2 },
-        { label: "حداقل ماهی یک‌بار", score: 1 },
-        { label: "هیچ خواب مرتبطی ندارم", score: 0 },
-      ],
-    },
-    {
-      id: "q6_resistance",
-      text: "مقاومت و ایستادگیت در برابر افکار، احساسات و خاطرات مرتبط با رابطه قبلی چقدر برات آسونه؟\nمثلاً آیا می‌تونی با یک کار دیگه یا فکر کردن به یه چیز دیگه، حواس خودت رو پرت کنی؟",
-      options: [
-        { label: "معمولاً نمی‌تونم؛ و چند دقیقه تا چند ساعت درگیرم", score: 3 },
-        {
-          label: "بیشتر اوقات نمی‌تونم؛ و حدود ۱۰ تا ۲۰ دقیقه درگیرم",
-          score: 2,
-        },
-        {
-          label: "بیشتر اوقات می‌تونم؛ و فقط چند دقیقه کوتاه درگیرم",
-          score: 1,
-        },
-        {
-          label: "همیشه می‌تونم؛ و معمولاً کمتر از یک دقیقه درگیر می‌مونم",
-          score: 0,
-        },
-      ],
-    },
-    {
-      id: "q7_hope",
-      text: "یعنی فکر می‌کنی یه روز بتونی از این فشار مرتبط با شکست عاطفی یا جدایی عبور کنی و سبک‌‌تر بشی؟\n(آیا امید به بهتر شدنِ پایدار داری؟)",
-      options: [
-        { label: "فکر نمی‌کنم حالِ من واقعاً بهتر بشه", score: 3 },
-        { label: "نسبت به بهتر شدن بدبینم", score: 2 },
-        { label: "تا حد زیادی امیدوارم بهتر بشم", score: 1 },
-        { label: "کاملاً امیدوارم بهتر بشم", score: 0 },
-      ],
-    },
-    {
-      id: "q8_avoidance",
-      text: "چقدر برای دوری از چیزهایی که شکست عاطفی یا جدایی رو یادآوری می‌کنن مسیرت رو تغییر می‌دی؟\nمثلاً دوری از مکان‌ها، دیدن یادگاری‌ها، یا محرک‌های مشابه.",
-      options: [
-        { label: "تقریباً همیشه دوری می‌کنم", score: 3 },
-        { label: "گاهی دوری می‌کنم", score: 2 },
-        { label: "خیلی کم دوری می‌کنم", score: 1 },
-        { label: "اصلاً دوری نمی‌کنم", score: 0 },
-      ],
-    },
-    {
-      id: "q9_sleep",
-      text: "آیا به خاطر این شکست عاطفی یا جدایی، در خوابیدن یا بیدار شدن مشکل پیدا کردی؟\nمثل دیر به خواب رفتن، بیدار شدن‌های مکرر، یا خستگی زیاد موقع بیدار شدن.",
-      options: [
-        { label: "تقریباً هر شب مشکل دارم", score: 3 },
-        { label: "گاهی مشکل دارم", score: 2 },
-        { label: "به ندرت مشکل دارم", score: 1 },
-        { label: "اصلاً مشکل ندارم", score: 0 },
-      ],
-    },
-    {
-      id: "q10_emotions",
-      text: "چند وقت یک‌بار احساساتی مثل زیر گریه زدن، عصبانی شدن یا بی‌قراری به خاطر شکست عاطفی یا جدایی سراغت میاد؟",
-      options: [
-        { label: "حداقل روزی یک‌بار", score: 3 },
-        { label: "حداقل هفته‌ای یک‌بار", score: 2 },
-        { label: "حداقل ماهی یک‌بار", score: 1 },
-        { label: "هیچ‌وقت چنین احساساتی ندارم", score: 0 },
-      ],
-    },
-  ],
-  interpretation: [
-    {
-      min: 20,
-      max: 31,
-      level: "severe",
-      text: "بر اساس پاسخ‌هایی که دادی، میزان فشار روانی ناشی از شکست عاطفی یا جدایی در حال حاضر در سطح بالایی قرار داره.\n\n" +
-        "این نتیجه نشون می‌ده که جدایی ممکنه تأثیر قابل‌توجهی روی وضعیت هیجانی، افکار، خواب، تمرکز، انرژی و عملکرد روزمره‌ت گذاشته باشه و بهتره توجه و مراقبت بیشتری به خودت اختصاص بدی.\n\n" +
-        "بالا بودن نمره به این معنی نیست که توانایی عبور از این رابطه رو نداری یا قراره همیشه چنین احساسی داشته باشی.\n\n" +
-        "در شرایط فعلی، اولویت اصلی کاهش فشار روانی و بازگردوندن تدریجی ثبات به زندگیت هست.\n\n" +
-        "برای شروع، روی چهار موضوع تمرکز کن:\n\n" +
-        "• کاهش فشار و انتظارات غیرواقع‌بینانه‌ای که از خودت داری و حرکت با قدم‌های کوچیک و قابل انجام.\n" +
-        "• به تعویق انداختن تصمیم‌های مهم عاطفی در زمان تجربه هیجان‌های شدید.\n" +
-        "• مراقبت از خواب، تغذیه، فعالیت بدنی و حفظ ارتباط با افراد امن و قابل‌اعتماد.\n" +
-        "• دریافت حمایت و کمک تخصصی متناسب با شدت مشکلاتت.\n\n" +
-        "با توجه به میزان فشاری که گزارش کردی، پیشنهاد می‌کنم برای ارزیابی دقیق‌تر وضعیتت با یک روانشناس صحبت کنی.\n\n" +
-        "در کنار دریافت حمایت تخصصی، می‌تونی از تمرین‌های بخش «پناهگاه» ققنوس برای مدیریت لحظات دشوار و از مسیر مرحله‌ای «پلکان» برای پذیرش جدایی، مدیریت وابستگی‌های عاطفی و بازسازی زندگیت استفاده کنی.\n\n" +
-        "اگر فکر آسیب زدن به خودت رو داری و احساس می‌کنی ممکنه بهش عمل کنی یا نمی‌تونی امنیت خودت رو حفظ کنی، فوراً از یک فرد قابل‌اعتماد و خدمات اورژانسی محل زندگیت کمک بگیر.\n\n" +
-        "یادت باشه، شدت دردی که امروز تجربه می‌کنی، تعیین‌کننده آینده تو نیست. لازم نیست یک‌باره تمام مسیر رو طی کنی؛ فعلاً روی برداشتن قدم بعدی تمرکز کن.\n\n" +
-        "این نتیجه یک سنجش اولیه از وضعیت فعلی توئه و جایگزین ارزیابی، تشخیص یا درمان تخصصی روان‌شناختی نیست.",
-    },
-    {
-      min: 10,
-      max: 19,
-      level: "moderate",
-      text: "بر اساس پاسخ‌هایی که دادی، میزان فشار روانی ناشی از شکست عاطفی یا جدایی در حال حاضر در سطح متوسطی قرار داره.\n\n" +
-        "این نتیجه نشون می‌ده که جدایی هنوز بخش قابل‌توجهی از انرژی روانی تو رو به خودش اختصاص داده و ممکنه روی احساسات، افکار، تمرکز و کیفیت زندگی روزمره‌ت تأثیر گذاشته باشه.\n\n" +
-        "نوسانات هیجانی، دلتنگی، مرور خاطرات و درگیری ذهنی با گذشته می‌تونن بخشی از فرایند سازگاری با جدایی باشن. بااین‌حال، بعضی رفتارها مثل چک کردن مداوم طرف مقابل، مرور وسواس‌گونه خاطرات و انتظار برای بازگشتش ممکنه این درگیری رو طولانی‌تر کنن.\n\n" +
-        "در این شرایط، بهتره روی سه موضوع تمرکز کنی:\n\n" +
-        "• شناخت، پذیرش و مدیریت احساسات دشوار، به‌جای سرکوب کردن اون‌ها یا سرزنش خودت.\n" +
-        "• شناسایی و کاهش رفتارهایی که درگیری ذهنی و عاطفی با گذشته رو تداوم می‌دن.\n" +
-        "• حفظ نظم زندگی روزمره و بازگشت تدریجی به فعالیت‌ها، روابط و اهداف شخصی.\n\n" +
-        "پیشنهاد می‌کنم از همین امروز مسیر درمان ققنوس رو شروع کنی و مرحله‌به‌مرحله برای پذیرش جدایی، مدیریت وابستگی‌های عاطفی، تنظیم هیجان‌ها و بازسازی زندگیت پیش بری.\n\n" +
-        "اگر فشار روانی بیشتر شد یا مشکلاتت به‌طور مداوم روی عملکرد روزمره‌ت تأثیر گذاشت، بهتره در کنار این مسیر از کمک تخصصی یک روانشناس هم استفاده کنی.\n\n" +
-        "یادت باشه، برای شروع دوباره زندگی لازم نیست منتظر بمونی تا تمام احساسات دردناکت از بین برن. قدم‌هایی که امروز برای مراقبت از خودت برمی‌داری، می‌تونن بخشی از روند بهبودیت باشن.\n\n" +
-        "این نتیجه یک سنجش اولیه از وضعیت فعلی توئه و جایگزین ارزیابی تخصصی روان‌شناختی نیست.",
-    },
-    {
-      min: 0,
-      max: 9,
-      level: "manageable",
-      text: "بر اساس پاسخ‌هایی که دادی، میزان فشار روانی ناشی از شکست عاطفی یا جدایی در حال حاضر در محدوده قابل مدیریتی قرار داره.\n\n" +
-        "این نتیجه امیدوارکننده‌ست، اما لزوماً به این معنی نیست که کاملاً از رابطه گذشته عبور کردی یا تمام مسائل عاطفی مرتبط با اون حل شدن.\n\n" +
-        "ممکنه هنوز بعضی خاطرات، افکار، احساسات یا رفتارهای مرتبط با رابطه گذشته، روی آرامش و تصمیم‌گیریت تأثیر بذارن.\n\n" +
-        "در این شرایط، بهتره روی سه موضوع تمرکز کنی:\n\n" +
-        "• شناسایی و مدیریت محرک‌های عاطفی.\n" +
-        "• کاهش رفتارهایی که درگیری ذهنی با رابطه گذشته رو تداوم می‌دن.\n" +
-        "• بازگردوندن توجه و انرژی به زندگی شخصی، اهداف و آینده‌ت.\n\n" +
-        "پیشنهاد می‌کنم حداقل دو مرحله ابتدایی مسیر درمان ققنوس، یعنی «بستن» و «گسستن» رو انجام بدی تا بتونی به پذیرش واقع‌بینانه‌تری از گذشته برسی، درگیری‌های ذهنی و عاطفی باقی‌مونده رو بهتر مدیریت کنی و آرامش و استقلال عاطفیت رو تقویت کنی.\n\n" +
-        "یادت باشه، هدف ما پاک کردن خاطرات گذشته نیست؛ هدف اینه که گذشته دیگه تعیین‌کننده حال امروز و تصمیم‌های فردای تو نباشه.\n\n" +
-        "این نتیجه یک سنجش اولیه از وضعیت فعلی توئه و جایگزین ارزیابی تخصصی روان‌شناختی نیست.",
-    },
-  ],
-};
-
-function computeHbBaselineScore(answersByQid) {
-  let total = 0;
-
-  for (const q of HB_BASELINE.questions) {
-    const idx = answersByQid?.[q.id];
-    if (typeof idx !== "number")
-      return { ok: false, error: "MISSING_ANSWER", missingQid: q.id };
-    const opt = q.options[idx];
-    if (!opt) return { ok: false, error: "INVALID_ANSWER", qid: q.id };
-    total += opt.score;
-  }
-
-  const band =
-    HB_BASELINE.interpretation.find((b) => total >= b.min && total <= b.max) ||
-    null;
-
-  const maxScore = HB_BASELINE_MAX_SCORE;
-  const percent = Math.max(
-    0,
-    Math.min(100, Math.round((total / maxScore) * 100)),
-  );
-
-  return {
-    ok: true,
-    totalScore: total,
-    maxScore,
-    percent,
-    level: band?.level || null,
-    safeText: band?.text || null,
-  };
-}
-
-function toBaselineUiContent() {
-  return {
-    kind: HB_BASELINE.kind,
-    meta: {
-      titleFa: HB_BASELINE.meta.titleFa,
-      maxScore: HB_BASELINE.meta.maxScore,
-      scoreHintFa: HB_BASELINE.meta.scoreHintFa,
-      descriptionFa: HB_BASELINE.meta.descriptionFa,
-    },
-    consentSteps: HB_BASELINE.consentSteps.map((s) => ({
-      id: s.id,
-      text: s.text,
-      optionText: s.optionText,
-    })),
-    questions: HB_BASELINE.questions.map((q) => ({
-      id: q.id,
-      text: q.text,
-      options: q.options.map((o) => ({ label: o.label })), // no scores to UI
-    })),
-  };
-}
 
 function buildBaselineStepsLinear() {
   return [
@@ -1005,8 +769,9 @@ router.get("/state", authUser, async (req, res) => {
         );
       })?.dayId || null;
 
-    const activeDayIdRaw =
-      engineState?.activeDayId || activeDayIdFromProgress || null;
+    const activeDayIdRaw = engineState?.waitingForFollowup
+      ? null
+      : engineState?.activeDayId || activeDayIdFromProgress || null;
 
     const hasAnyProgress = Array.isArray(dayProgress) && dayProgress.length > 0;
     const hasAnyProgressFinal = applyDebugProgress(req, hasAnyProgress);
@@ -1135,6 +900,9 @@ router.get("/state", authUser, async (req, res) => {
         stages,
         progress: {
           activeDayId,
+          activeNodeCode: hasStartedTreatment
+            ? engineState?.activeNodeCode ?? null
+            : null,
           dayProgress,
           taskProgress,
           xpTotal,
@@ -2565,6 +2333,68 @@ router.post("/baseline/seen", authUser, async (req, res) => {
 
 // -------------------- DayBasedStages Endpoints --------------------
 
+const POST_SOOKHTAN_STAGES = ["sereshtan", "sakhtan", "rastan", "ziestan"];
+
+async function getDayBasedStageAccessError(
+  user,
+  stageCode,
+  { modifying = false } = {},
+) {
+  if (modifying) {
+    const { planStatus } = getPlanStatus(user.plan, user.planExpiresAt);
+
+    if (planStatus !== "pro" && planStatus !== "expiring") {
+      return "SUBSCRIPTION_REQUIRED";
+    }
+  }
+
+  if (!POST_SOOKHTAN_STAGES.includes(stageCode)) {
+    return null;
+  }
+
+  const latest = await prisma.baselineFollowupSession.findFirst({
+    where: { userId: user.id },
+    orderBy: { wave: "desc" },
+    select: {
+      status: true,
+      decision: true,
+      decisionAt: true,
+      resultSeenAt: true,
+    },
+  });
+
+  if (latest) {
+    const canContinue =
+      latest.status === "completed" &&
+      latest.decision === "continue_path" &&
+      Boolean(latest.decisionAt) &&
+      Boolean(latest.resultSeenAt);
+
+    return canContinue ? null : "FOLLOWUP_REQUIRED";
+  }
+
+  // Match the engine's rule for users who already passed Sookhtan.
+  const laterStages = await prisma.pelekanStage.findMany({
+    where: { code: { in: POST_SOOKHTAN_STAGES } },
+    select: { days: { select: { id: true } } },
+  });
+
+  const laterDayIds = laterStages.flatMap((stage) =>
+    stage.days.map((day) => day.id),
+  );
+
+  const existingProgress = await prisma.pelekanDayProgress.findFirst({
+    where: {
+      userId: user.id,
+      dayId: { in: laterDayIds },
+      status: { in: ["active", "completed", "failed"] },
+    },
+    select: { dayId: true },
+  });
+
+  return existingProgress ? null : "FOLLOWUP_REQUIRED";
+}
+
 router.get("/stage/:stageCode/state", authUser, async (req, res) => {
   try {
     noStore(res);
@@ -2587,6 +2417,12 @@ router.get("/stage/:stageCode/state", authUser, async (req, res) => {
 
     if (!user) {
       return res.json({ ok: false, error: "USER_NOT_FOUND" });
+    }
+
+    const accessError = await getDayBasedStageAccessError(user, stageCode);
+
+    if (accessError) {
+      return res.json({ ok: false, error: accessError });
     }
 
     const result = await getDayBasedStageState({
@@ -2633,6 +2469,12 @@ router.get(
         return res.json({ ok: false, error: "USER_NOT_FOUND" });
       }
 
+      const accessError = await getDayBasedStageAccessError(user, stageCode);
+
+    if (accessError) {
+      return res.json({ ok: false, error: accessError });
+    }
+
       const result = await getDayBasedStageDayState({
         prisma,
         userId: user.id,
@@ -2675,11 +2517,19 @@ router.post("/stage/:stageCode/task/complete", authUser, async (req, res) => {
 
     const user = await prisma.user.findUnique({
       where: { phone },
-      select: { id: true },
+      select: { id: true, plan: true, planExpiresAt: true },
     });
 
     if (!user) {
       return res.json({ ok: false, error: "USER_NOT_FOUND" });
+    }
+
+    const accessError = await getDayBasedStageAccessError(user, stageCode, {
+      modifying: true,
+    });
+
+    if (accessError) {
+      return res.json({ ok: false, error: accessError });
     }
 
     const result = await completeDayBasedTask({
@@ -2730,11 +2580,19 @@ router.post("/stage/:stageCode/day/reset", authUser, async (req, res) => {
 
     const user = await prisma.user.findUnique({
       where: { phone },
-      select: { id: true },
+      select: { id: true, plan: true, planExpiresAt: true },
     });
 
     if (!user) {
       return res.json({ ok: false, error: "USER_NOT_FOUND" });
+    }
+
+    const accessError = await getDayBasedStageAccessError(user, stageCode, {
+      modifying: true,
+    });
+
+    if (accessError) {
+      return res.json({ ok: false, error: accessError });
     }
 
     const result = await resetCurrentDay({
@@ -2851,5 +2709,152 @@ router.post("/_debug/force-active-day", async (req, res) => {
     return res.status(500).json({ ok: false, error: "SERVER_ERROR" });
   }
 });
+
+// -------------------- Baseline Followup --------------------
+
+function baselineFollowupHandler(operation, run) {
+  return async (req, res) => {
+    noStore(res);
+
+    try {
+      const phone = req.user?.phone;
+
+      if (!phone) {
+        return res.status(401).json({
+          ok: false,
+          error: "UNAUTHORIZED",
+        });
+      }
+
+      const user = await prisma.user.findUnique({
+        where: { phone },
+        select: { id: true },
+      });
+
+      if (!user) {
+        return res.status(404).json({
+          ok: false,
+          error: "USER_NOT_FOUND",
+        });
+      }
+
+      const body = req.body ?? {};
+      const data = await run(user.id, body);
+
+      return res.json({ ok: true, data });
+    } catch (error) {
+      if (error instanceof BaselineFollowupError) {
+        const status =
+          error.code === "FOLLOWUP_SESSION_NOT_FOUND"
+            ? 404
+            : error.code === "FOLLOWUP_REPEAT_UNAVAILABLE"
+              ? 503
+              : 409;
+
+        return res.status(status).json({
+          ok: false,
+          error: error.code,
+          details: error.details,
+        });
+      }
+
+      console.error(
+        `[pelekan.baselineFollowup.${operation}] error:`,
+        error?.message || "unknown_error",
+      );
+
+      return res.status(500).json({
+        ok: false,
+        error: "SERVER_ERROR",
+      });
+    }
+  };
+}
+
+router.get(
+  "/baseline-followup/state",
+  authUser,
+  baselineFollowupHandler("state", (userId) =>
+    getBaselineFollowupState(prisma, userId),
+  ),
+);
+
+router.get(
+  "/baseline-followup/history",
+  authUser,
+  baselineFollowupHandler("history", (userId) =>
+    getBaselineFollowupHistory(prisma, userId),
+  ),
+);
+
+router.post(
+  "/baseline-followup/start",
+  authUser,
+  baselineFollowupHandler("start", (userId) =>
+    startBaselineFollowup(prisma, userId),
+  ),
+);
+
+router.post(
+  "/baseline-followup/answer",
+  authUser,
+  baselineFollowupHandler("answer", (userId, body) =>
+    answerBaselineFollowup(prisma, userId, {
+      sessionId: body.sessionId,
+      expectedIndex: body.expectedIndex,
+      stepType: body.stepType,
+      stepId: body.stepId,
+      optionIndex: body.optionIndex,
+      acknowledged: body.acknowledged,
+    }),
+  ),
+);
+
+router.post(
+  "/baseline-followup/previous",
+  authUser,
+  baselineFollowupHandler("previous", (userId, body) =>
+    previousBaselineFollowup(prisma, userId, {
+      sessionId: body.sessionId,
+      expectedIndex: body.expectedIndex,
+    }),
+  ),
+);
+
+router.post(
+  "/baseline-followup/submit",
+  authUser,
+  baselineFollowupHandler("submit", (userId, body) =>
+    submitBaselineFollowup(prisma, userId, {
+      sessionId: body.sessionId,
+    }),
+  ),
+);
+
+router.post(
+  "/baseline-followup/result-seen",
+  authUser,
+  baselineFollowupHandler("resultSeen", (userId, body) =>
+    markBaselineFollowupResultSeen(prisma, userId, {
+      sessionId: body.sessionId,
+    }),
+  ),
+);
+
+router.post(
+  "/baseline-followup/decision",
+  authUser,
+  baselineFollowupHandler("decision", (userId, body) =>
+    decideBaselineFollowup(
+      prisma,
+      userId,
+      {
+        sessionId: body.sessionId,
+        decision: body.decision,
+      },
+      { resetSookhtanForRepeat },
+    ),
+  ),
+);
 
 export default router;

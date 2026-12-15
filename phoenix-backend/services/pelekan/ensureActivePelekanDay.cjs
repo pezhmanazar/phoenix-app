@@ -1,13 +1,18 @@
 // services/pelekan/ensureActivePelekanDay.cjs
 
-async function ensureActivePelekanDay(prisma, userId, desiredDayId) {
+async function ensureActivePelekanDay(
+  prisma,
+  userId,
+  desiredDayId,
+  { transaction } = {},
+) {
   if (!prisma) throw new Error("PRISMA_REQUIRED");
   if (!userId) throw new Error("USER_ID_REQUIRED");
   if (!desiredDayId) return { ok: false, reason: "NO_DESIRED_DAY" };
 
   const now = new Date();
 
-  const result = await prisma.$transaction(async (tx) => {
+  const activate = async (tx) => {
     const existing = await tx.pelekanDayProgress.findUnique({
       where: {
         userId_dayId: {
@@ -84,9 +89,11 @@ async function ensureActivePelekanDay(prisma, userId, desiredDayId) {
     });
 
     return { ok: true, created: false };
-  });
+  };
 
-  return result;
+  return transaction
+    ? activate(transaction)
+    : prisma.$transaction(activate);
 }
 
 module.exports = { ensureActivePelekanDay };
