@@ -242,7 +242,7 @@ export default function ProgressAssessmentScreen() {
   const interpretationExpanded =
     session != null && expandedInterpretationSessionId === session.sessionId;
   const step = session?.step;
-  const result = session?.result;
+  const result = state?.canStart ? null : session?.result;
   const interpretation = result?.persistentPressure
     ? PERSISTENT_PRESSURE_INTERPRETATION
     : result
