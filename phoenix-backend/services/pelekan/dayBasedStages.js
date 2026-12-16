@@ -1104,7 +1104,7 @@ export async function resetSookhtanForRepeat(
         minDoneAt: null,
         fullDoneAt: null,
         unlockedNextAt: null,
-        lastActivityAt: isFirstDay ? now : null,
+        lastActivityAt: now,
         xpEarned: protectedXpByDay.get(dayId) ?? 0,
       },
     });
