@@ -179,6 +179,8 @@ export default function ProgressAssessmentScreen() {
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [activeAudioKey, setActiveAudioKey] = useState<string | null>(null);
+  const [expandedInterpretationSessionId, setExpandedInterpretationSessionId] =
+    useState<string | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -237,6 +239,8 @@ export default function ProgressAssessmentScreen() {
   );
 
   const session = state?.session;
+  const interpretationExpanded =
+    session != null && expandedInterpretationSessionId === session.sessionId;
   const step = session?.step;
   const result = session?.result;
   const interpretation = result?.persistentPressure
@@ -269,14 +273,17 @@ export default function ProgressAssessmentScreen() {
 
       void fetch(candidateAudioUrl, { method: "HEAD" })
         .then((response) => {
-          const contentType = response.headers.get("content-type") ?? "";
+          const contentType = (response.headers.get("content-type") ?? "")
+            .split(";")[0]
+            .trim()
+            .toLowerCase();
 
-          if (
-            !cancelled &&
-            response.ok &&
-            (contentType.startsWith("audio/") ||
-              contentType.startsWith("application/octet-stream"))
-          ) {
+          const isAudioContent =
+            contentType.startsWith("audio/") ||
+            contentType === "application/octet-stream" ||
+            contentType === "binary/octet-stream";
+
+          if (!cancelled && response.ok && isAudioContent) {
             setVerifiedAudioUrl(candidateAudioUrl);
           }
         })
@@ -583,33 +590,87 @@ export default function ProgressAssessmentScreen() {
         {result && session ? (
           <>
             <View style={styles.card}>
-              <Text style={styles.heading}>ارزیابی روند بهبودی</Text>
-              <Text style={styles.body}>
-                نمره اولیه {fa(result.initialScore)} ·{" "}
-                {LEVEL_LABELS[result.initialLevel]}
+              <Text accessibilityRole="header" style={styles.heading}>
+                نتیجهٔ سنجش پیشرفت
               </Text>
-              <Text style={styles.body}>
-                نمره فعلی {fa(result.totalScore)} از {fa(result.maxScore)} ·{" "}
-                {LEVEL_LABELS[result.level]}
-              </Text>
-              <Text style={styles.body}>
-                نسبت به آغاز مسیر · {changeLabel(result.overallDelta)}
-                {result.overallDelta === 0
-                  ? ""
-                  : ` (${fa(Math.abs(result.overallScoreReductionPercent))}٪)`}
-              </Text>
+
+              <View style={styles.scorePair}>
+                {[
+                  {
+                    key: "initial",
+                    label: "شروع مسیر",
+                    score: result.initialScore,
+                    level: result.initialLevel,
+                    color: "#A3AEC0",
+                  },
+                  {
+                    key: "current",
+                    label: "این نوبت",
+                    score: result.totalScore,
+                    level: result.level,
+                    color: "#F5D47A",
+                  },
+                ].map((item) => (
+                  <View
+                    key={item.key}
+                    style={[
+                      styles.scoreTile,
+                      item.key === "current" && styles.currentScoreTile,
+                    ]}
+                  >
+                    <Text style={styles.scoreLabel}>{item.label}</Text>
+                    <Text style={[styles.scoreValue, { color: item.color }]}>
+                      {fa(item.score)}
+                    </Text>
+                    <Text style={styles.scoreLabel}>
+                      از {fa(result.maxScore)} · {LEVEL_LABELS[item.level]}
+                    </Text>
+                    <View style={styles.track}>
+                      <View
+                        style={[
+                          styles.bar,
+                          {
+                            width: `${(item.score / result.maxScore) * 100}%`,
+                            backgroundColor: item.color,
+                          },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                ))}
+              </View>
+
+              <View style={styles.scoreChange}>
+                <Ionicons
+                  name={
+                    result.overallDelta > 0
+                      ? "arrow-down-outline"
+                      : result.overallDelta < 0
+                        ? "arrow-up-outline"
+                        : "remove-outline"
+                  }
+                  size={20}
+                  color="#F5D47A"
+                />
+                <View style={styles.scoreChangeCopy}>
+                  <Text style={styles.scoreChangeTitle}>
+                    {changeLabel(result.overallDelta)}
+                  </Text>
+                  <Text style={styles.body}>
+                    {result.overallDelta === 0
+                      ? "نسبت به شروع مسیر"
+                      : `${fa(Math.abs(result.overallScoreReductionPercent))}٪ ${
+                          result.overallDelta > 0 ? "کاهش" : "افزایش"
+                        } نمره نسبت به شروع مسیر`}
+                  </Text>
+                </View>
+              </View>
+
               {result.comparisonWave > 1 ? (
                 <Text style={styles.body}>
                   نسبت به نوبت قبل ({fa(result.comparisonScore)}) ·{" "}
                   {changeLabel(result.delta)}
                 </Text>
-              ) : null}
-
-              {interpretation ? (
-                <View style={styles.interpretation}>
-                  <Text style={styles.heading}>تفسیر نتیجه</Text>
-                  <Text style={styles.body}>{interpretation}</Text>
-                </View>
               ) : null}
 
               {audioKey && audioUrl ? (
@@ -628,6 +689,40 @@ export default function ProgressAssessmentScreen() {
                   onPauseRequest={() => setActiveAudioKey(null)}
                   onPlaybackFinish={() => setActiveAudioKey(null)}
                 />
+              ) : null}
+
+              {interpretation ? (
+                <View style={styles.interpretation}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: interpretationExpanded }}
+                    onPress={() =>
+                      setExpandedInterpretationSessionId((current) =>
+                        current === session.sessionId
+                          ? null
+                          : session.sessionId,
+                      )
+                    }
+                    style={styles.interpretationToggle}
+                  >
+                    <Text style={styles.interpretationToggleText}>
+                      تفسیر متنی نتیجه
+                    </Text>
+                    <Ionicons
+                      name={
+                        interpretationExpanded
+                          ? "chevron-up-outline"
+                          : "chevron-down-outline"
+                      }
+                      size={18}
+                      color="#F5D47A"
+                    />
+                  </Pressable>
+
+                  {interpretationExpanded ? (
+                    <Text style={styles.body}>{interpretation}</Text>
+                  ) : null}
+                </View>
               ) : null}
 
               {result.professionalSupportRecommended ? (
@@ -652,13 +747,18 @@ export default function ProgressAssessmentScreen() {
                 </Text>
               ) : null}
               {result.recommendation ? (
-                <Text style={styles.caption}>
-                  پیشنهاد ققنوس · {DECISION_LABELS[result.recommendation]}
-                </Text>
+                <View style={[styles.outcomeCard, styles.recommendationCard]}>
+                  <Text style={styles.outcomeLabel}>پیشنهاد ققنوس</Text>
+                  <Text
+                    style={[styles.outcomeValue, styles.recommendationValue]}
+                  >
+                    {DECISION_LABELS[result.recommendation]}
+                  </Text>
+                </View>
               ) : null}
             </View>
 
-            {history.length > 1 ? (
+            {history.length > 2 ? (
               <View style={styles.card}>
                 <Text style={styles.heading}>روند تغییر نمره</Text>
                 {history.map((item) => (
@@ -686,9 +786,19 @@ export default function ProgressAssessmentScreen() {
             ) : null}
 
             {session.decision ? (
-              <Text style={styles.caption}>
-                تصمیم ثبت‌شده · {DECISION_LABELS[session.decision]}
-              </Text>
+              <View style={[styles.outcomeCard, styles.recordedDecisionCard]}>
+                <Ionicons
+                  name="checkmark-circle-outline"
+                  size={22}
+                  color="#86EFAC"
+                />
+                <Text style={styles.outcomeLabel}>تصمیم ثبت‌شده</Text>
+                <Text
+                  style={[styles.outcomeValue, styles.recordedDecisionValue]}
+                >
+                  {DECISION_LABELS[session.decision]}
+                </Text>
+              </View>
             ) : session.resultSeenAt ? (
               DECISIONS.map((decision) => (
                 <Action
@@ -701,7 +811,7 @@ export default function ProgressAssessmentScreen() {
               ))
             ) : (
               <Action
-                label="نتیجه رو دیدم"
+                label="ادامه به انتخاب مسیر"
                 disabled={busy}
                 onPress={() => updateSession("result-seen")}
               />
@@ -836,6 +946,48 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     gap: 6,
   },
+  scorePair: { flexDirection: "row-reverse", gap: 10 },
+  scoreTile: {
+    flex: 1,
+    minWidth: 0,
+    gap: 7,
+    padding: 12,
+    borderWidth: 1,
+    borderRadius: 16,
+    borderColor: "rgba(255,255,255,.10)",
+    backgroundColor: "rgba(255,255,255,.045)",
+  },
+  currentScoreTile: {
+    borderColor: "rgba(212,175,55,.35)",
+    backgroundColor: "rgba(212,175,55,.09)",
+  },
+  scoreLabel: {
+    color: "#D1D5DB",
+    fontSize: 13,
+    textAlign: "right",
+    writingDirection: "rtl",
+  },
+  scoreValue: {
+    fontSize: 36,
+    fontWeight: "900",
+    textAlign: "right",
+  },
+  scoreChange: {
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    gap: 10,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: "rgba(212,175,55,.10)",
+  },
+  scoreChangeCopy: { flex: 1 },
+  scoreChangeTitle: {
+    color: "#F5D47A",
+    fontSize: 16,
+    fontWeight: "800",
+    textAlign: "right",
+    writingDirection: "rtl",
+  },
   heading: {
     color: "#F9FAFB",
     fontSize: 18,
@@ -868,4 +1020,54 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   bar: { height: "100%", backgroundColor: "#D4AF37", alignSelf: "flex-end" },
+  interpretationToggle: {
+    minHeight: 44,
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderRadius: 12,
+    borderColor: "rgba(212,175,55,.24)",
+    backgroundColor: "rgba(212,175,55,.06)",
+  },
+  interpretationToggleText: {
+    color: "#F5D47A",
+    fontSize: 14,
+    fontWeight: "800",
+    textAlign: "right",
+    writingDirection: "rtl",
+  },
+  outcomeCard: {
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  recommendationCard: {
+    backgroundColor: "rgba(212,175,55,.08)",
+    borderColor: "rgba(212,175,55,.26)",
+  },
+  recordedDecisionCard: {
+    backgroundColor: "rgba(134,239,172,.07)",
+    borderColor: "rgba(134,239,172,.22)",
+  },
+  outcomeLabel: {
+    color: "#D1D5DB",
+    fontSize: 13,
+    textAlign: "center",
+    writingDirection: "rtl",
+  },
+  outcomeValue: {
+    fontSize: 17,
+    fontWeight: "800",
+    textAlign: "center",
+    writingDirection: "rtl",
+  },
+  recommendationValue: { color: "#F5D47A" },
+  recordedDecisionValue: { color: "#86EFAC" },
 });

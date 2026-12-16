@@ -381,11 +381,8 @@ const TreatmentView = memo(function TreatmentView({
           doneColor={palette.pathDone}
         />
 
-        <TouchableOpacity
-          accessibilityRole="button"
-          accessibilityLabel="سنجش پیشرفت"
-          activeOpacity={0.9}
-          onPress={onTapFollowup}
+        <Pulsing
+          playing={item.active}
           style={[
             styles.node,
             {
@@ -400,14 +397,37 @@ const TreatmentView = memo(function TreatmentView({
             },
           ]}
         >
-          <Image
-            source={pelekanIcons.assessment}
-            style={{ width: 26, height: 26, resizeMode: "contain" }}
-          />
-          <Text style={[styles.nodeText, { color: palette.text }]}>
-            سنجش
-          </Text>
-        </TouchableOpacity>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="سنجش پیشرفت"
+            activeOpacity={0.9}
+            onPress={onTapFollowup}
+            style={styles.nodeInner}
+          >
+            <Image
+              source={pelekanIcons.assessment}
+              style={{ width: 26, height: 26, resizeMode: "contain" }}
+            />
+                        <Text
+              accessible={false}
+              numberOfLines={1}
+              style={{
+                position: "absolute",
+                top: "100%",
+                marginTop: 10,
+                left: "50%",
+                width: 132,
+                transform: [{ translateX: -66 }],
+                color: palette.text,
+                fontSize: 12,
+                fontWeight: "900",
+                textAlign: "center",
+              }}
+            >
+              سنجش پیشرفت
+            </Text>
+          </TouchableOpacity>
+        </Pulsing>
       </View>
     );
   }
