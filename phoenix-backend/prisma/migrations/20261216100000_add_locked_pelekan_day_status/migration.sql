@@ -1,0 +1,1 @@
+ALTER TYPE "PelekanDayStatus" ADD VALUE 'locked';
