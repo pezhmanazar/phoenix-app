@@ -1099,7 +1099,7 @@ export async function resetSookhtanForRepeat(
       data: {
         status: isFirstDay ? "active" : "locked",
         completionPercent: 0,
-        startedAt: isFirstDay ? now : null,
+        ...(isFirstDay ? { startedAt: now } : {}),
         completedAt: null,
         minDoneAt: null,
         fullDoneAt: null,

@@ -84,7 +84,9 @@ async function ensureActivePelekanDay(
       data: {
         status: "active",
         lastActivityAt: now,
-        ...(existing.startedAt ? {} : { startedAt: now }),
+        ...(existing.status === "locked" || !existing.startedAt
+          ? { startedAt: now }
+          : {}),
       },
     });
 
