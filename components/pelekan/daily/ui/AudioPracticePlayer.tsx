@@ -6,9 +6,16 @@ import {
   type AudioPlayer,
   type AudioStatus,
 } from "expo-audio";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
+  PanResponder,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -19,7 +26,6 @@ type AudioPracticePlayerProps = {
   audioKey: string;
   onCompleted?: () => void;
 };
-
 
 function fmt(ms: number) {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -39,13 +45,26 @@ export default function AudioPracticePlayer({
   const mountedRef = useRef(true);
   const opLockRef = useRef(false);
   const completedRef = useRef(false);
+  const finishedRef = useRef(false);
+  const seekInFlightRef = useRef(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [posMs, setPosMs] = useState(0);
   const [durMs, setDurMs] = useState(1);
   const [isBuffering, setIsBuffering] = useState(false);
-  const [loadStatus, setLoadStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [loadStatus, setLoadStatus] = useState<
+    "idle" | "loading" | "ready" | "error"
+  >("idle");
   const [trackW, setTrackW] = useState(0);
+  const [previewMs, setPreviewMs] = useState<number | null>(null);
+  const [isSeeking, setIsSeeking] = useState(false);
+
+  const dragRef = useRef<{
+    startX: number;
+    width: number;
+    durationMs: number;
+    targetMs: number;
+  } | null>(null);
 
   const lock = async <T,>(fn: () => Promise<T>) => {
     if (opLockRef.current) return null as T;
@@ -64,32 +83,37 @@ export default function AudioPracticePlayer({
   }, [onCompleted]);
 
   const unload = useCallback(async () => {
-  try {
-    const p = playerRef.current;
-    playerRef.current = null;
-
     try {
-      statusSubscriptionRef.current?.remove?.();
-      statusSubscriptionRef.current = null;
+      const p = playerRef.current;
+      playerRef.current = null;
+
+      try {
+        statusSubscriptionRef.current?.remove?.();
+        statusSubscriptionRef.current = null;
+      } catch {}
+
+      if (p) {
+        try {
+          p.pause();
+        } catch {}
+
+        try {
+          p.remove();
+        } catch {}
+      }
     } catch {}
 
-    if (p) {
-      try {
-        p.pause();
-      } catch {}
-
-      try {
-        p.remove();
-      } catch {}
-    }
-  } catch {}
-
-  setIsPlaying(false);
-  setIsBuffering(false);
-  setLoadStatus("idle");
-  setPosMs(0);
-  setDurMs(1);
-}, []);
+    setIsPlaying(false);
+    setIsBuffering(false);
+    setLoadStatus("idle");
+    setPosMs(0);
+    setDurMs(1);
+    setPreviewMs(null);
+    setIsSeeking(false);
+    dragRef.current = null;
+    finishedRef.current = false;
+    seekInFlightRef.current = false;
+  }, []);
 
   const attachStatusListener = useCallback(
     (player: AudioPlayer) => {
@@ -98,38 +122,76 @@ export default function AudioPracticePlayer({
         statusSubscriptionRef.current = null;
       } catch {}
 
-      statusSubscriptionRef.current = player.addListener("playbackStatusUpdate", (st: AudioStatus) => {
-        if (!mountedRef.current) return;
+      statusSubscriptionRef.current = player.addListener(
+        "playbackStatusUpdate",
+        (st: AudioStatus) => {
+          if (!mountedRef.current || playerRef.current !== player) {
+            return;
+          }
 
-        if (!st.isLoaded) {
-          setIsPlaying(false);
-          return;
-        }
+          const currentMs = Math.max(
+            0,
+            Math.floor((st.currentTime || 0) * 1000),
+          );
 
-        setIsPlaying(!!st.playing);
-        setPosMs(Math.max(0, Math.floor((st.currentTime || 0) * 1000)));
-        setDurMs(Math.max(1, Math.floor((st.duration || 0) * 1000)));
-        setIsBuffering(!!st.isBuffering);
+          const durationMs = Math.max(0, Math.floor((st.duration || 0) * 1000));
 
-        const position = Math.max(0, Math.floor((st.currentTime || 0) * 1000));
-        const duration = Math.max(0, Math.floor((st.duration || 0) * 1000));
-        const nearEnd = duration > 0 && duration - position <= 800;
+          if (durationMs > 0) {
+            setDurMs(durationMs);
+          }
 
-        if (st.playing) {
-          setLoadStatus("idle");
-        } else if (playerRef.current && st.isLoaded && loadStatus === "loading") {
-          setLoadStatus("ready");
-        }
+          // پایان طبیعی صوت
+          if (st.didJustFinish) {
+            finishedRef.current = true;
 
-        if (st.didJustFinish || nearEnd) {
-          setIsPlaying(false);
-          completeOnce();
-        }
-      });
+            setIsPlaying(false);
+            setIsBuffering(false);
+            setLoadStatus("idle");
+
+            if (
+              durationMs > 0 &&
+              !dragRef.current &&
+              !seekInFlightRef.current
+            ) {
+              setPosMs(durationMs);
+            }
+
+            completeOnce();
+            return;
+          }
+
+          // حفظ وضعیت پایان تا پخش مجدد یا Seek
+          if (finishedRef.current && !st.playing && !seekInFlightRef.current) {
+            setIsPlaying(false);
+            setIsBuffering(false);
+            return;
+          }
+
+          if (!st.isLoaded) {
+            setIsPlaying(false);
+            return;
+          }
+
+          setIsPlaying(!!st.playing);
+          setIsBuffering(!!st.isBuffering);
+
+          // جلوگیری از تداخل هنگام کشیدن یا Seek
+          if (!dragRef.current && !seekInFlightRef.current) {
+            setPosMs(currentMs);
+          }
+
+          if (st.playing) {
+            setLoadStatus("idle");
+          } else {
+            setLoadStatus((previous) =>
+              previous === "loading" ? "ready" : previous,
+            );
+          }
+        },
+      );
     },
-    [completeOnce, loadStatus]
+    [completeOnce],
   );
-
 
   const loadIfNeeded = useCallback(async () => {
     if (playerRef.current) return;
@@ -141,12 +203,15 @@ export default function AudioPracticePlayer({
       shouldRouteThroughEarpiece: false,
     });
 
-    const player = createAudioPlayer({ uri: AUDIO_URL }, { updateInterval: 250 });
+    const player = createAudioPlayer(
+      { uri: AUDIO_URL },
+      { updateInterval: 250 },
+    );
     player.loop = false;
     player.volume = 1;
 
-    attachStatusListener(player);
     playerRef.current = player;
+    attachStatusListener(player);
 
     if (mountedRef.current) {
       setIsPlaying(!!player.playing);
@@ -156,105 +221,174 @@ export default function AudioPracticePlayer({
   }, [AUDIO_URL, attachStatusListener]);
 
   const togglePlay = useCallback(async () => {
-    if (isBuffering) return;
+    if (
+      isBuffering ||
+      opLockRef.current ||
+      dragRef.current ||
+      seekInFlightRef.current
+    ) {
+      return;
+    }
 
     try {
-      if (!playerRef.current) {
-        setIsBuffering(true);
-        setLoadStatus("loading");
-      }
-
       await lock(async () => {
+        const existingPlayer = playerRef.current;
+
+        const reachedEnd =
+          !!existingPlayer &&
+          !existingPlayer.playing &&
+          existingPlayer.duration > 0 &&
+          existingPlayer.currentTime >= existingPlayer.duration - 0.05;
+
+        // بازسازی پلیر پس از پایان صوت
+        if (finishedRef.current || reachedEnd) {
+          await unload();
+        }
+
+        if (!mountedRef.current) return;
+
+        if (!playerRef.current) {
+          setIsBuffering(true);
+          setLoadStatus("loading");
+        }
+
         await loadIfNeeded();
 
         const p = playerRef.current;
+
         if (!p) {
           setIsBuffering(false);
           setLoadStatus("error");
           return;
         }
 
-        for (let i = 0; i < 25 && !p.isLoaded; i += 1) {
+        for (let i = 0; i < 50 && !p.isLoaded; i += 1) {
           await new Promise((resolve) => setTimeout(resolve, 100));
+
+          if (!mountedRef.current || playerRef.current !== p) {
+            return;
+          }
         }
 
         if (!p.isLoaded) {
+          await unload();
           setIsBuffering(false);
           setLoadStatus("error");
           return;
         }
 
-        const ended = durMs > 1 && posMs >= durMs - 800;
-        if (ended) {
-          await p.seekTo(0).catch(() => {});
-        }
-
         if (p.playing) {
           p.pause();
+
+          setIsPlaying(false);
           setIsBuffering(false);
           setLoadStatus("idle");
-        } else {
-          setLoadStatus("ready");
-          p.play();
 
-          let started = !!p.playing;
+          return;
+        }
 
-          for (let i = 0; i < 15 && !started; i += 1) {
-            await new Promise((resolve) => setTimeout(resolve, 100));
-            started = !!p.playing;
+        finishedRef.current = false;
+
+        setLoadStatus("ready");
+
+        p.play();
+
+        let started = !!p.playing;
+
+        for (let i = 0; i < 15 && !started; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+
+          if (!mountedRef.current || playerRef.current !== p) {
+            return;
           }
 
-          if (mountedRef.current) {
-            setIsPlaying(started);
-            setIsBuffering(false);
-            setLoadStatus(started ? "idle" : "ready");
-          }
+          started = !!p.playing;
+        }
+
+        if (mountedRef.current && playerRef.current === p) {
+          setIsPlaying(started);
+          setIsBuffering(false);
+          setLoadStatus(started ? "idle" : "ready");
         }
       });
-    } catch {
-      setIsBuffering(false);
-      setLoadStatus("error");
-    }
-  }, [durMs, posMs, loadIfNeeded, isBuffering]);
+    } catch (error) {
+      console.warn("Audio playback failed:", error);
 
-  const seekTo = useCallback(
-    async (ms: number) => {
-      try {
-        if (!playerRef.current) {
-          setLoadStatus("loading");
-        }
-
-        await lock(async () => {
-          await loadIfNeeded();
-
-          const p = playerRef.current;
-          if (!p) {
-            setLoadStatus("error");
-            return;
-          }
-
-          for (let i = 0; i < 25 && !p.isLoaded; i += 1) {
-            await new Promise((resolve) => setTimeout(resolve, 100));
-          }
-
-          if (!p.isLoaded) {
-            setLoadStatus("error");
-            return;
-          }
-
-          const d = Math.max(1, Math.floor((p.duration || durMs) * 1000));
-          const clamped = Math.max(0, Math.min(ms, d));
-          await p.seekTo(clamped / 1000).catch(() => {});
-
-          if (!p.playing) {
-            setLoadStatus("ready");
-          }
-        });
-      } catch {
+      if (mountedRef.current) {
+        setIsBuffering(false);
         setLoadStatus("error");
       }
+    }
+  }, [loadIfNeeded, isBuffering, unload]);
+
+  const seekTo = useCallback(async (ms: number) => {
+    const p = playerRef.current;
+
+    if (!p || !p.isLoaded || opLockRef.current) {
+      setPreviewMs(null);
+      return;
+    }
+
+    const durationMs = Math.floor(p.duration * 1000);
+
+    if (
+      !Number.isFinite(durationMs) ||
+      durationMs <= 0 ||
+      !Number.isFinite(ms)
+    ) {
+      setPreviewMs(null);
+      return;
+    }
+
+    const targetMs = Math.max(0, Math.min(ms, durationMs));
+
+    opLockRef.current = true;
+    seekInFlightRef.current = true;
+
+    setIsSeeking(true);
+    setPreviewMs(targetMs);
+
+    try {
+      await p.seekTo(targetMs / 1000);
+
+      if (mountedRef.current && playerRef.current === p) {
+        if (targetMs < durationMs - 50) {
+          finishedRef.current = false;
+        }
+
+        setPosMs(targetMs);
+        setLoadStatus("idle");
+      }
+    } catch (error) {
+      console.warn("Audio seek failed:", error);
+
+      if (mountedRef.current && playerRef.current === p) {
+        setLoadStatus("error");
+      }
+    } finally {
+      opLockRef.current = false;
+      seekInFlightRef.current = false;
+
+      if (mountedRef.current && playerRef.current === p) {
+        setIsSeeking(false);
+        setPreviewMs(null);
+      }
+    }
+  }, []);
+
+  const seekBy = useCallback(
+    (seconds: number) => {
+      const p = playerRef.current;
+
+      if (!p || !p.isLoaded || opLockRef.current || dragRef.current) {
+        return;
+      }
+
+      const currentMs = Math.floor(p.currentTime * 1000);
+
+      void seekTo(currentMs + seconds * 1000);
     },
-    [durMs, loadIfNeeded]
+    [seekTo],
   );
 
   useEffect(() => {
@@ -272,44 +406,204 @@ export default function AudioPracticePlayer({
     void unload();
   }, [audioKey, unload]);
 
-  const progressPct = Math.min(1, posMs / Math.max(1, durMs));
+  const canSeek =
+    durMs > 1 && !isBuffering && !isSeeking && loadStatus !== "loading";
+
+  const displayedPosMs = previewMs ?? posMs;
+
+  const progressPct = Math.max(
+    0,
+    Math.min(1, displayedPosMs / Math.max(1, durMs)),
+  );
+
+  const gestureConfigRef = useRef({
+    canSeek,
+    trackW,
+    durMs,
+  });
+
+  gestureConfigRef.current = {
+    canSeek,
+    trackW,
+    durMs,
+  };
+
+  const panResponder = useMemo(() => {
+    const canStart = () => {
+      const config = gestureConfigRef.current;
+
+      return (
+        config.canSeek &&
+        config.trackW > 0 &&
+        !opLockRef.current &&
+        !!playerRef.current?.isLoaded
+      );
+    };
+
+    const getTargetMs = (x: number, width: number, durationMs: number) => {
+      const ratio = Math.max(0, Math.min(1, x / Math.max(1, width)));
+
+      return Math.round(ratio * durationMs);
+    };
+
+    return PanResponder.create({
+      onStartShouldSetPanResponder: canStart,
+
+      onStartShouldSetPanResponderCapture: canStart,
+
+      onMoveShouldSetPanResponder: canStart,
+
+      onPanResponderGrant: (event) => {
+        const config = gestureConfigRef.current;
+
+        const x = event.nativeEvent.locationX;
+
+        const targetMs = getTargetMs(x, config.trackW, config.durMs);
+
+        dragRef.current = {
+          startX: x,
+          width: config.trackW,
+          durationMs: config.durMs,
+          targetMs,
+        };
+
+        setPreviewMs(targetMs);
+      },
+
+      onPanResponderMove: (_, gestureState) => {
+        const drag = dragRef.current;
+
+        if (!drag) return;
+
+        const x = drag.startX + gestureState.dx;
+
+        const targetMs = getTargetMs(x, drag.width, drag.durationMs);
+
+        drag.targetMs = targetMs;
+
+        setPreviewMs(targetMs);
+      },
+
+      onPanResponderRelease: () => {
+        const drag = dragRef.current;
+
+        dragRef.current = null;
+
+        if (!drag) {
+          setPreviewMs(null);
+          return;
+        }
+
+        void seekTo(drag.targetMs);
+      },
+
+      onPanResponderTerminationRequest: () => false,
+
+      onShouldBlockNativeResponder: () => true,
+
+      onPanResponderTerminate: () => {
+        dragRef.current = null;
+        setPreviewMs(null);
+      },
+    });
+  }, [seekTo]);
 
   return (
     <View style={styles.root}>
-      <TouchableOpacity activeOpacity={0.9} onPress={togglePlay} style={styles.bigPlayWrap}>
-        {isBuffering ? (
-          <ActivityIndicator color="#0b0f14" size="large" />
-        ) : (
-          <Ionicons
-            name={isPlaying ? "stop" : "play"}
-            size={72}
-            color="#0b0f14"
-            style={{ marginLeft: isPlaying ? 0 : 6 }}
-          />
-        )}
-      </TouchableOpacity>
+      <View style={styles.controlsRow}>
+        {/* عقب رفتن ۱۰ ثانیه */}
+        <TouchableOpacity
+          activeOpacity={0.75}
+          disabled={!canSeek || previewMs !== null}
+          onPress={() => seekBy(-10)}
+          accessibilityRole="button"
+          accessibilityLabel="۱۰ ثانیه عقب"
+          style={[
+            styles.skipButton,
+            (!canSeek || previewMs !== null) && styles.disabledControl,
+          ]}
+        >
+          <Ionicons name="play-back" size={26} color="#D4AF37" />
 
-      <View
-        style={styles.progressTrack}
-        onLayout={(e) => setTrackW(e.nativeEvent.layout.width ?? 0)}
-      >
+          <Text style={styles.skipButtonText}>۱۰ ثانیه</Text>
+        </TouchableOpacity>
+
+        {/* پخش و توقف */}
         <TouchableOpacity
           activeOpacity={0.9}
-          style={{ flex: 1 }}
-          onPress={(e) => {
-            if (!trackW) return;
-            const x = e.nativeEvent.locationX;
-            const pct = Math.max(0, Math.min(1, x / trackW));
-            void seekTo(Math.floor(pct * durMs));
-          }}
+          onPress={togglePlay}
+          disabled={isBuffering || isSeeking || previewMs !== null}
+          accessibilityRole="button"
+          accessibilityLabel={isPlaying ? "مکث" : "پخش"}
+          style={styles.bigPlayWrap}
         >
-          <View style={[styles.progressFill, { width: `${Math.round(progressPct * 100)}%` }]} />
+          {isBuffering ? (
+            <ActivityIndicator color="#0b0f14" size="large" />
+          ) : (
+            <Ionicons
+              name={isPlaying ? "pause" : "play"}
+              size={64}
+              color="#0b0f14"
+              style={{
+                marginLeft: isPlaying ? 0 : 6,
+              }}
+            />
+          )}
+        </TouchableOpacity>
+
+        {/* جلو رفتن ۱۰ ثانیه */}
+        <TouchableOpacity
+          activeOpacity={0.75}
+          disabled={!canSeek || previewMs !== null}
+          onPress={() => seekBy(10)}
+          accessibilityRole="button"
+          accessibilityLabel="۱۰ ثانیه جلو"
+          style={[
+            styles.skipButton,
+            (!canSeek || previewMs !== null) && styles.disabledControl,
+          ]}
+        >
+          <Ionicons name="play-forward" size={26} color="#D4AF37" />
+
+          <Text style={styles.skipButtonText}>۱۰ ثانیه</Text>
         </TouchableOpacity>
       </View>
+      {/* تایم‌لاین لمسی */}
+      <View
+        style={[styles.timelineTouchArea, durMs <= 1 && styles.disabledControl]}
+        onLayout={(e) => {
+          setTrackW(e.nativeEvent.layout.width);
+        }}
+        {...panResponder.panHandlers}
+      >
+        <View pointerEvents="none" style={styles.progressTrack}>
+          <View
+            style={[
+              styles.progressFill,
+              {
+                width: `${progressPct * 100}%`,
+              },
+            ]}
+          />
+        </View>
 
-      <Text style={styles.timeText}>
-        {fmt(posMs)} / {fmt(durMs)}
-      </Text>
+        <View
+          pointerEvents="none"
+          style={[
+            styles.progressThumb,
+            {
+              start: `${progressPct * 100}%`,
+            },
+          ]}
+        />
+      </View>
+
+      {/* زمان پخش */}
+      <View style={styles.timeRow}>
+        <Text style={styles.timeText}>{fmt(displayedPosMs)}</Text>
+
+        <Text style={styles.timeText}>{fmt(durMs)}</Text>
+      </View>
 
       {loadStatus !== "idle" && (
         <Text
@@ -321,8 +615,8 @@ export default function AudioPracticePlayer({
           {loadStatus === "loading"
             ? "در حال آماده‌سازی فایل..."
             : loadStatus === "ready"
-            ? "فایل آماده پخشه؛ دوباره دکمه پخش رو بزن"
-            : "پخش فایل با مشکل مواجه شد، اینترنت رو چک کن و دوباره تلاش کن"}
+              ? "فایل آماده پخشه؛ دوباره دکمه پخش رو بزن"
+              : "پخش فایل با مشکل مواجه شد، اینترنت رو چک کن و دوباره تلاش کن"}
         </Text>
       )}
     </View>
@@ -341,9 +635,9 @@ const styles = StyleSheet.create({
   },
 
   bigPlayWrap: {
-    width: 140,
-    height: 140,
-    borderRadius: 70,
+    width: 120,
+    height: 120,
+    borderRadius: 60,
     backgroundColor: "#D4AF37",
     alignItems: "center",
     justifyContent: "center",
@@ -354,29 +648,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 10 },
     elevation: 6,
   },
-
-  progressTrack: {
-    width: "100%",
-    maxWidth: 320,
-    height: 8,
-    borderRadius: 999,
-    backgroundColor: "rgba(255,255,255,.10)",
-    overflow: "hidden",
-    marginTop: 4,
-  },
-
-  progressFill: {
-    height: 8,
-    borderRadius: 999,
-    backgroundColor: "#E98A15",
-  },
-
-  timeText: {
-    color: "rgba(231,238,247,.65)",
-    fontSize: 12,
-    marginTop: -4,
-  },
-
   statusText: {
     marginTop: -8,
     fontSize: 12,
@@ -389,5 +660,88 @@ const styles = StyleSheet.create({
 
   statusError: {
     color: "#ff6b6b",
+  },
+  controlsRow: {
+    width: "100%",
+    maxWidth: 340,
+    flexDirection: "row",
+    direction: "ltr",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+
+  skipButton: {
+    flex: 1,
+    maxWidth: 70,
+    minHeight: 60,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+
+  skipButtonText: {
+    color: "#D4AF37",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+
+  disabledControl: {
+    opacity: 0.35,
+  },
+
+  timelineTouchArea: {
+    width: "100%",
+    maxWidth: 320,
+    height: 36,
+    direction: "ltr",
+    justifyContent: "center",
+    marginTop: 4,
+  },
+
+  progressTrack: {
+    width: "100%",
+    height: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(255,255,255,.10)",
+    overflow: "hidden",
+    direction: "ltr",
+  },
+
+  progressFill: {
+    height: "100%",
+    borderRadius: 999,
+    backgroundColor: "#E98A15",
+    alignSelf: "flex-start",
+  },
+
+  progressThumb: {
+    position: "absolute",
+    top: 11,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: "#D4AF37",
+    transform: [{ translateX: -7 }],
+    shadowColor: "#000",
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+
+  timeRow: {
+    width: "100%",
+    maxWidth: 320,
+    flexDirection: "row",
+    direction: "ltr",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginTop: -14,
+  },
+
+  timeText: {
+    color: "rgba(231,238,247,.65)",
+    fontSize: 12,
+    fontVariant: ["tabular-nums"],
   },
 });

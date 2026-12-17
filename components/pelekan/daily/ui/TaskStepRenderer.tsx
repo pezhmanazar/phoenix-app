@@ -1,4 +1,4 @@
-//phoenix-app\components\pelekan\gosastan\ui\TaskStepRenderer.tsx
+//phoenix-app\components\pelekan\daily\ui\TaskStepRenderer.tsx
 import React, { useEffect } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
